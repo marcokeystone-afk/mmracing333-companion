@@ -1,0 +1,66 @@
+/* MM Racing 333 identity: Blu Pozzi + metallic silver (same tokens as the desktop theme, assets/brand/design-tokens.json) */
+:root {
+  --background: #0B1019; --surface: #111A27; --panel: #152131; --panel-hover: #1B2A3E; --navy: #17253F; --steel: #526C8A;
+  --accent: #3F7DD1; --silver: #B8BDC5; --platinum: #E8EBEF; --muted: #8B97A8; --danger: #C0504D; --warning: #D9A441;
+  --success: #4E9A6F; --border: #24344B; --blu1: #3A7BD8; --blu2: #1F4E9C; --card1: #172539; --card2: #131E2E;
+  --cc: #2F6FD0; --foc: #AEB7C2; --other: #5B6B80;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--background); color: var(--platinum); font: 15px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif; }
+body { padding: env(safe-area-inset-top) 0 calc(64px + env(safe-area-inset-bottom)); min-height: 100vh; }
+body.bare nav.tabs { display: none; }
+header.top { padding: 14px 16px 10px; border-bottom: 1px solid transparent; border-image: linear-gradient(90deg, transparent, #C8CDD4 25%, #7E8794 60%, transparent) 1; }
+header .brand, .hero .brand { font-weight: 700; letter-spacing: .08em; color: var(--platinum); }
+header .sub { color: var(--muted); font-size: 12px; }
+main { padding: 12px 16px; max-width: 720px; margin: 0 auto; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--silver); margin: 18px 0 8px; }
+.card { display: block; width: 100%; text-align: left; color: inherit; font: inherit; background: linear-gradient(var(--card1), var(--card2)); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin: 0 0 10px; }
+.card.center { text-align: center; }
+.card.event { border-left: 4px solid var(--other); }
+.card.event.cc { border-left-color: var(--cc); }
+.card.event.foc { border-left-color: var(--foc); }
+.card .title { font-weight: 600; margin: 4px 0 2px; }
+.card .title.big { font-size: 19px; }
+.row { display: flex; justify-content: space-between; align-items: center; }
+.badge { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: var(--other); color: #fff; }
+.badge.cc { background: var(--cc); }
+.badge.foc { background: var(--foc); color: #0B1019; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.ok { color: var(--success); }
+.bad { color: var(--danger); }
+.warnline { color: var(--warning); font-size: 13px; margin-top: 4px; }
+.kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.kpi { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.kpi .label { color: var(--muted); font-size: 12px; }
+.kpi .value { font-size: 17px; font-weight: 600; margin: 2px 0; font-variant-numeric: tabular-nums; }
+.list { padding: 4px 14px; }
+.li { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.li:last-child { border-bottom: 0; }
+.li .right { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.btn { appearance: none; border: 1px solid var(--border); background: var(--panel); color: var(--platinum); border-radius: 6px; padding: 10px 14px; font: inherit; font-weight: 600; margin: 4px 0; }
+.btn.primary { background: linear-gradient(var(--blu1), var(--blu2)); border-color: var(--blu2); }
+.btn.ghost { background: transparent; }
+.btn.danger { border-color: var(--danger); color: #f2b8b6; background: transparent; }
+.btn.small { padding: 5px 10px; font-size: 13px; }
+.btn:disabled { opacity: .5; }
+.banner { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; font-size: 14px; display: flex; gap: 8px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.banner.warn { border-color: var(--warning); }
+.banner.bad { border-color: var(--danger); }
+.banner.ok { border-color: var(--success); }
+.syncline { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+.hero { display: flex; align-items: center; gap: 12px; margin: 4px 0 6px; }
+.hero img { width: 64px; height: 64px; object-fit: contain; }
+.form label { display: block; color: var(--muted); font-size: 13px; margin: 8px 0; }
+.form input, .form select, .form textarea { display: block; width: 100%; margin-top: 4px; padding: 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--platinum); font: 16px/1.3 inherit; }
+.form label.check { display: flex; align-items: center; gap: 8px; color: var(--platinum); }
+.form label.check input { width: auto; margin: 0; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; display: flex; background: rgba(11, 16, 25, .96); border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom); backdrop-filter: blur(10px); }
+nav.tabs a { flex: 1; text-align: center; color: var(--muted); text-decoration: none; font-size: 10px; padding: 7px 0 6px; }
+nav.tabs a .ic { display: block; font-size: 18px; line-height: 22px; }
+nav.tabs a.active { color: var(--platinum); }
+nav.tabs a.active .ic { color: var(--accent); }
+.li.stack { flex-direction: column; gap: 4px; }
+.li .status { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }

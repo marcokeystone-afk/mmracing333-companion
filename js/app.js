@@ -1,0 +1,415 @@
+// MM Racing 333 companion (iPhone web app). Offline-first: shows the copy stored on the phone and syncs through OneDrive.
+import * as store from './store.js';
+import * as auth from './auth.js';
+import * as sync from './sync.js';
+import { b64urlToBytes } from './crypto.js';
+import { t, en, locale, getLang, setLang } from './i18n.js';
+
+const APP_VERSION = '1.2.0';
+const DUBAI = 'Asia/Dubai';
+const $ = s => document.querySelector(s);
+const view = () => $('#view');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const standalone = () => window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+
+let state = { cfg: null, bundle: null, signedIn: false, needsSignIn: false, syncing: false, message: null };
+
+// ───────────── Formatting ─────────────
+const aed = n => n == null ? '–' : 'AED ' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dateOnly = d => d ? new Date(d + 'T00:00:00Z').toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '–';
+const at = (utc, tz, withDay = true) => utc ? new Date(utc).toLocaleString(locale(), {
+  ...(withDay ? { weekday: 'short', day: '2-digit', month: 'short' } : {}), hour: '2-digit', minute: '2-digit', timeZone: tz || DUBAI }) : '–';
+const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: DUBAI });
+function daysUntil(d) { return Math.round((Date.parse(d + 'T00:00:00Z') - Date.parse(todayIso() + 'T00:00:00Z')) / 86400000); }
+function countdown(e) {
+  if (!e.startDate) return '';
+  const n = daysUntil(e.startDate), end = e.endDate ? daysUntil(e.endDate) : n;
+  if (n <= 0 && end >= 0) return n === 0 ? t('today') : t('running');
+  if (n === 1) return t('tomorrow');
+  return n > 0 ? t('in {0} days', n) : '';
+}
+const catClass = c => c === 'ClubChallengeRound' ? 'cc' : c === 'OwnersClubTrackday' ? 'foc' : 'other';
+const eventTitle = e => e.category === 'ClubChallengeRound' && e.roundNumber ? `${t('Round {0}', e.roundNumber)} – ${e.name}` : e.name;
+const dates = e => e.startDate ? (e.endDate && e.endDate !== e.startDate ? `${dateOnly(e.startDate)} – ${dateOnly(e.endDate)}` : dateOnly(e.startDate)) : '–';
+
+// ───────────── Data helpers ─────────────
+const S = () => state.bundle?.snapshot;
+const circuit = id => S()?.circuits.find(c => c.id === id);
+const eventById = id => S()?.events.find(e => e.id === id);
+function upcomingEvents() {
+  const today = todayIso();
+  return (S()?.events ?? []).filter(e => e.status !== 'Cancelled' && (e.endDate ?? e.startDate ?? '') >= today).sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? ''));
+}
+
+// ───────────── Shell ─────────────
+function setTabs() {
+  const r = (location.hash.slice(2) || '').split('/')[0];
+  document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('active', a.dataset.r === r));
+  document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
+}
+
+function banner() {
+  const last = state.lastSync ? new Date(state.lastSync).toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : t('never');
+  let html = '';
+  if (state.needsSignIn) html += `<div class="banner warn">${esc(t('Sign in to Microsoft again to synchronise. Your data stays available.'))}<button class="btn small" id="signin">${esc(t('Sign in with Microsoft'))}</button></div>`;
+  else if (!navigator.onLine) html += `<div class="banner">${esc(t('Offline – showing the copy from {0}.', last))}</div>`;
+  if (state.message) html += `<div class="banner ${state.message.kind}">${esc(state.message.text)}</div>`;
+  html += `<div class="syncline"><span>${esc(t('Last sync {0}', last))}</span><button class="btn small ghost" id="syncbtn" ${state.syncing ? 'disabled' : ''}>${esc(state.syncing ? t('Synchronising…') : t('Synchronise'))}</button></div>`;
+  return html;
+}
+
+function bindCommon() {
+  $('#signin')?.addEventListener('click', () => auth.signIn(state.cfg.clientId, false));
+  $('#syncbtn')?.addEventListener('click', () => doSync(true));
+  document.querySelectorAll('[data-go]').forEach(el => el.addEventListener('click', () => { location.hash = el.dataset.go; }));
+}
+
+// ───────────── Screens ─────────────
+function eventCard(e) {
+  const c = circuit(e.circuitId);
+  return `<button class="card event ${catClass(e.category)}" data-go="#/event/${e.id}">
+    <div class="row"><span class="badge ${catClass(e.category)}">${esc(e.category === 'ClubChallengeRound' ? t('Club Challenge') : e.category === 'OwnersClubTrackday' ? 'FOC' : en(e.category))}</span>
+    <span class="muted">${esc(countdown(e))}</span></div>
+    <div class="title">${esc(eventTitle(e))}</div>
+    <div class="muted">${esc(dates(e))}${c ? ' · ' + esc(c.city || c.name) : ''}</div>
+    ${e.dateVerified ? '' : `<div class="warnline">⚠ ${esc(t('Date not yet verified'))}</div>`}
+  </button>`;
+}
+
+function renderOverview() {
+  const s = S();
+  if (!s) return `<div class="card"><p>${esc(t('No data yet. The PC publishes it at its next sync (the MM Racing app must be open).'))}</p></div>`;
+  const next = upcomingEvents()[0];
+  const m = s.summary;
+  const now = new Date().toISOString();
+  const sched = s.schedule.filter(i => i.startUtc >= now).slice(0, 5);
+  return `
+    ${state.bundle.crestPngBase64 ? `<div class="hero"><img src="data:image/png;base64,${state.bundle.crestPngBase64}" alt=""><div><div class="brand">MM RACING 333</div><div class="muted">${esc(state.bundle.deviceName)}</div></div></div>` : ''}
+    ${s.demo ? `<div class="banner warn">${esc(t('Demo data'))}</div>` : ''}
+    <h2>${esc(t('Next event'))}</h2>
+    ${next ? eventCard(next) : `<div class="card muted">${esc(t('No upcoming event'))}</div>`}
+    <div class="kpis">
+      <div class="kpi"><div class="label">${esc(t('Season costs'))}</div><div class="value">${aed(m.currentSeasonCostsAed)}</div><div class="muted">${esc(t('Budget'))} ${aed(m.currentSeasonBudgetAed)}</div></div>
+      <div class="kpi"><div class="label">${esc(t('Outstanding'))}</div><div class="value">${aed(m.outstandingAed)}</div><div class="${m.overdueAed > 0 ? 'bad' : 'muted'}">${esc(t('Overdue'))} ${aed(m.overdueAed)}</div></div>
+    </div>
+    ${sched.length ? `<h2>${esc(t('Upcoming'))}</h2><div class="card list">${sched.map(i => scheduleRow(i)).join('')}</div>` : ''}`;
+}
+
+function scheduleRow(i) {
+  const e = eventById(i.eventId), tz = i.timeZoneId || circuit(e?.circuitId)?.timeZoneId || DUBAI;
+  return `<div class="li"><div><div>${esc(i.title)}</div><div class="muted">${esc(en(i.type))}${i.location ? ' · ' + esc(i.location) : ''}</div></div>
+    <div class="right"><div>${esc(at(i.startUtc, tz))}</div>${tz !== DUBAI ? `<div class="muted">${esc(at(i.startUtc, DUBAI, false))} ${esc(t('Dubai'))}</div>` : ''}</div></div>`;
+}
+
+function renderCalendar() {
+  const ev = [...(S()?.events ?? [])].sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? ''));
+  const group = (title, list) => list.length ? `<h2>${esc(title)}</h2>${list.map(eventCard).join('')}` : '';
+  return group(t('Club Challenge'), ev.filter(e => e.category === 'ClubChallengeRound'))
+    + group(t('Ferrari Owners Club'), ev.filter(e => e.category === 'OwnersClubTrackday'))
+    + group(t('Other events'), ev.filter(e => !['ClubChallengeRound', 'OwnersClubTrackday'].includes(e.category)));
+}
+
+function renderEvent(id) {
+  const e = eventById(+id);
+  if (!e) return `<div class="card">–</div>`;
+  const s = S(), c = circuit(e.circuitId), tz = c?.timeZoneId || DUBAI;
+  const money = s.summary.eventFinancials.find(x => x.eventId === e.id);
+  const sched = s.schedule.filter(i => i.eventId === e.id);
+  const travel = s.travel.filter(x => x.eventId === e.id);
+  const row = (l, v) => v ? `<div class="li"><span class="muted">${esc(l)}</span><span class="right">${esc(v)}</span></div>` : '';
+  return `<button class="btn ghost small" data-go="#/calendar">‹ ${esc(t('Back'))}</button>
+    <div class="card event ${catClass(e.category)}"><div class="title big">${esc(eventTitle(e))}</div>
+      <div class="muted">${esc(dates(e))} · ${esc(en(e.status))} ${esc(countdown(e))}</div>
+      <div class="${e.dateVerified ? 'ok' : 'warnline'}">${e.dateVerified ? '✓ ' + esc(t('Date verified')) : '⚠ ' + esc(t('Date not yet verified'))}</div></div>
+    ${c ? `<h2>${esc(t('Circuit'))}</h2><div class="card list">${row(t('Circuit'), c.name)}${row('', [c.city, c.country].filter(Boolean).join(', '))}${row(t('Time zone'), c.timeZoneId)}${row('km', c.lapLengthKm ? c.lapLengthKm + ' km' : '')}</div>` : ''}
+    ${sched.length ? `<h2>${esc(t('Schedule'))}</h2><div class="card list">${sched.map(scheduleRow).join('')}</div>` : ''}
+    ${money ? `<h2>${esc(t('Money'))}</h2><div class="card list">${row(t('Budget'), money.budgetAed ? aed(money.budgetAed) : '–')}${row(t('Actual'), aed(money.actualAed))}${row(t('Committed'), aed(money.committedAed))}${row(t('Outstanding'), aed(money.outstandingAed))}${row(t('Expected final'), aed(money.expectedFinalAed))}</div>` : ''}
+    ${travel.length ? `<h2>${esc(t('Travel'))}</h2><div class="card list">${travel.map(travelRow).join('')}</div>` : ''}
+    ${[e.technicalSupport, e.driverCoaching, e.transportation, e.tyresAndConsumables].some(Boolean) ? `<h2>${esc(t('Vehicle'))}</h2><div class="card list">${row(t('Technical support'), e.technicalSupport)}${row(t('Driver coaching'), e.driverCoaching)}${row(t('Transportation'), e.transportation)}${row(t('Tyres & consumables'), e.tyresAndConsumables)}</div>` : ''}
+    <button class="btn" data-go="#/new/expense/${e.id}">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel/${e.id}">+ ${esc(t('Record travel'))}</button>`;
+}
+
+function travelRow(x) {
+  const amount = x.totalAed == null ? '' : aed(x.totalAed);
+  return `<div class="li"><div><div>${esc(x.title)}</div><div class="muted">${esc(en(x.type))} · ${esc(en(x.status))}${x.provider ? ' · ' + esc(x.provider) : ''}${x.reference ? ' · ' + esc(x.reference) : ''}</div>
+    ${x.fromLocation || x.toLocation ? `<div class="muted">${esc(x.fromLocation ?? '')} → ${esc(x.toLocation ?? '')}</div>` : ''}</div>
+    <div class="right"><div>${esc(at(x.startUtc, x.startTimeZoneId))}</div><div class="muted">${esc(amount)}</div></div></div>`;
+}
+
+function renderTravel() {
+  const all = [...(S()?.travel ?? [])].sort((a, b) => (a.startUtc ?? '').localeCompare(b.startUtc ?? ''));
+  if (!all.length) return `<div class="card muted">${esc(t('No travel items yet.'))}</div><button class="btn" data-go="#/new/travel">+ ${esc(t('Record travel'))}</button>`;
+  const now = new Date().toISOString();
+  const up = all.filter(x => (x.endUtc ?? x.startUtc ?? '9') >= now), past = all.filter(x => !up.includes(x)).reverse();
+  return `<button class="btn" data-go="#/new/travel">+ ${esc(t('Record travel'))}</button>
+    ${up.length ? `<h2>${esc(t('Upcoming'))}</h2><div class="card list">${up.map(travelRow).join('')}</div>` : ''}
+    ${past.length ? `<h2>${esc(t('Past'))}</h2><div class="card list">${past.slice(0, 30).map(travelRow).join('')}</div>` : ''}`;
+}
+
+function renderMoney() {
+  const s = S();
+  if (!s) return '';
+  const m = s.summary;
+  const pay = m.openPayables.map(p => `<div class="li"><div><div>${esc(p.label)}</div><div class="muted">${esc(p.supplier ?? '')}${p.dueDate ? ' · ' + esc(t('due {0}', dateOnly(p.dueDate))) : ''}</div></div>
+    <div class="right ${p.overdue ? 'bad' : ''}">${aed(p.outstandingAed)}</div></div>`).join('');
+  const ev = m.eventFinancials.map(f => ({ f, e: eventById(f.eventId) })).filter(x => x.e && (x.f.actualAed || x.f.committedAed || x.f.budgetAed))
+    .map(({ f, e }) => `<div class="li" data-go="#/event/${e.id}"><div>${esc(eventTitle(e))}</div><div class="right">${aed(f.expectedFinalAed)}<div class="muted">${esc(t('Budget'))} ${f.budgetAed ? aed(f.budgetAed) : '–'}</div></div></div>`).join('');
+  return `<div class="kpis">
+      <div class="kpi"><div class="label">${esc(t('Season costs'))}</div><div class="value">${aed(m.currentSeasonCostsAed)}</div><div class="muted">${esc(t('Budget'))} ${aed(m.currentSeasonBudgetAed)}</div></div>
+      <div class="kpi"><div class="label">${esc(t('Committed'))}</div><div class="value">${aed(m.committedAed)}</div></div>
+      <div class="kpi"><div class="label">${esc(t('Outstanding'))}</div><div class="value">${aed(m.outstandingAed)}</div></div>
+      <div class="kpi"><div class="label">${esc(t('Overdue'))}</div><div class="value ${m.overdueAed > 0 ? 'bad' : ''}">${aed(m.overdueAed)}</div></div></div>
+    ${pay ? `<h2>${esc(t('Open payables'))}</h2><div class="card list">${pay}</div>` : ''}
+    ${ev ? `<h2>${esc(t('Event financials'))}</h2><div class="card list">${ev}</div>` : ''}`;
+}
+
+async function renderProposals() {
+  const outbox = (await store.get('outbox')) ?? [];
+  const receipts = (await store.get('receipts')) ?? {};
+  const fromPc = new Map((state.bundle?.proposals ?? []).map(p => [p.clientRequestId, p]));
+  const statusText = { Pending: 'Waiting for approval', Applied: 'Applied', Rejected: 'Rejected', Expired: 'Expired', Failed: 'Failed' };
+  const rows = [...outbox].reverse().map(o => {
+    const pc = fromPc.get(o.clientRequestId), r = receipts[o.clientRequestId];
+    let st = !o.uploaded ? t('Waiting to upload') : pc ? t(statusText[pc.status] ?? pc.status) : r ? (r.result.changeRequestId ? t('Waiting for approval') : t('Refused')) : t('In OneDrive – waiting for the PC');
+    const cls = pc?.status === 'Applied' ? 'ok' : pc?.status === 'Rejected' || (r && !r.result.changeRequestId) ? 'bad' : 'muted';
+    const note = pc?.note || (r && !r.result.changeRequestId ? r.result.message : '');
+    return `<div class="li stack"><div><div>${esc(o.summary)}</div><div class="muted">${esc(new Date(o.created).toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div>
+      ${note ? `<div class="muted">${esc(note)}</div>` : ''}</div>
+      <div class="status"><span class="${cls}">${esc(st)}</span>${o.uploaded ? '' : `<button class="btn small ghost" data-del="${esc(o.clientRequestId)}">${esc(t('Delete'))}</button>`}</div></div>`;
+  }).join('');
+  return `${state.bundle && !state.bundle.proposalsEnabled ? `<div class="banner warn">${esc(t('Proposals are switched off on the PC (Settings → Companion app).'))}</div>` : ''}
+    <p class="muted">${esc(t('Changes are only proposals: nothing is changed until you approve them on the PC.'))}</p>
+    <button class="btn" data-go="#/new/expense">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel">+ ${esc(t('Record travel'))}</button>
+    <div class="card list">${rows || `<div class="muted">${esc(t('Nothing proposed yet.'))}</div>`}</div>`;
+}
+
+const CATS = ['Travel', 'Accommodation', 'Hospitality', 'Fuel', 'Transportation', 'Tyres', 'SpareParts', 'OtherConsumables', 'Labour', 'Equipment', 'ParticipationFee', 'Storage', 'Other'];
+const TRAVEL_TYPES = ['Flight', 'Hotel', 'AirportTransfer', 'HotelTransfer', 'CircuitTransfer', 'RentalCar', 'Chauffeur', 'VehicleTransport', 'Meal', 'WelcomeDinner', 'Hospitality', 'Parking', 'Visa', 'Other'];
+const CURRENCIES = ['AED', 'BHD', 'SAR', 'QAR', 'KWD', 'OMR', 'EUR', 'USD', 'GBP', 'CHF'];
+const PEGGED = { AED: 1, USD: 3.6725, SAR: 0.9793, QAR: 1.0089, BHD: 9.7686, OMR: 9.5385 };
+
+function eventOptions(selected) {
+  const list = [...(S()?.events ?? [])].sort((a, b) => (b.startDate ?? '').localeCompare(a.startDate ?? ''));
+  const def = selected ?? upcomingEvents()[0]?.id;
+  return `<option value="">– ${esc(t('none'))} –</option>` + list.map(e => `<option value="${e.id}" ${e.id === +def ? 'selected' : ''}>${esc(eventTitle(e))} (${esc(e.startDate ?? '')})</option>`).join('');
+}
+const opt = (v, label, sel) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(label)}</option>`;
+function zones() {
+  return [...new Set([DUBAI, ...(S()?.circuits ?? []).map(c => c.timeZoneId), 'Asia/Bahrain', 'Asia/Riyadh', 'Asia/Qatar', 'Asia/Kuwait', 'Asia/Muscat', 'Europe/Rome', 'Europe/Berlin', 'Europe/London'].filter(Boolean))];
+}
+
+function renderNew(kind, eventId) {
+  const ev = eventId ? eventById(+eventId) : null;
+  const tz = circuit(ev?.circuitId)?.timeZoneId || DUBAI;
+  if (kind === 'expense') return `<h2>${esc(t('Record expense'))}</h2><form id="f" class="card form">
+    <label>${esc(t('Description'))}<input name="description" required maxlength="200"></label>
+    <label>${esc(t('Category'))}<select name="category">${CATS.map(c => opt(c, en(c), 'Travel')).join('')}</select></label>
+    <div class="two"><label>${esc(t('Amount (incl. VAT)'))}<input name="grossAmount" inputmode="decimal" required></label>
+    <label>${esc(t('Currency'))}<select name="currency">${CURRENCIES.map(c => opt(c, c, ev && tz === 'Asia/Bahrain' ? 'BHD' : 'AED')).join('')}</select></label></div>
+    <label id="fxl">${esc(t('AED per 1 unit'))}<input name="fxRateToAed" inputmode="decimal"></label>
+    <label>${esc(t('Date'))}<input type="date" name="date" value="${todayIso()}" required></label>
+    <label>${esc(t('Event'))}<select name="eventId">${eventOptions(eventId)}</select></label>
+    <label>${esc(t('Supplier (optional)'))}<input name="supplier" maxlength="120"></label>
+    <div class="two"><label class="check"><input type="checkbox" name="alreadyPaid" checked> ${esc(t('Already paid'))}</label>
+    <label>${esc(t('Payment method'))}<select name="paymentMethod">${['Card', 'Cash', 'Bank transfer'].map(c => opt(c, t(c), 'Card')).join('')}</select></label></div>
+    <label>${esc(t('Note for approval (optional)'))}<input name="rationale" maxlength="300"></label>
+    <button class="btn primary">${esc(t('Save as proposal'))}</button> <button type="button" class="btn ghost" id="cancel">${esc(t('Cancel'))}</button></form>`;
+  return `<h2>${esc(t('Record travel'))}</h2><form id="f" class="card form">
+    <div class="two"><label>${esc(t('Type'))}<select name="type">${TRAVEL_TYPES.map(c => opt(c, en(c), 'Flight')).join('')}</select></label>
+    <label>${esc(t('Status'))}<select name="status">${['Booked', 'Confirmed', 'Planned'].map(c => opt(c, en(c), 'Booked')).join('')}</select></label></div>
+    <label>${esc(t('Title'))}<input name="title" required maxlength="200" placeholder="EK 123 DXB–BAH"></label>
+    <div class="two"><label>${esc(t('Provider'))}<input name="provider"></label><label>${esc(t('Flight no. / reference'))}<input name="reference"></label></div>
+    <label>${esc(t('Booking reference'))}<input name="bookingReference"></label>
+    <div class="two"><label>${esc(t('From'))}<input name="fromLocation"></label><label>${esc(t('To'))}<input name="toLocation"></label></div>
+    <div class="two"><label>${esc(t('Start (local time)'))}<input type="datetime-local" name="startLocal" required></label>
+    <label>${esc(t('Time zone'))}<select name="startTimeZone">${zones().map(z => opt(z, z, DUBAI)).join('')}</select></label></div>
+    <div class="two"><label>${esc(t('End (local time)'))}<input type="datetime-local" name="endLocal"></label>
+    <label>${esc(t('Time zone'))}<select name="endTimeZone">${zones().map(z => opt(z, z, tz)).join('')}</select></label></div>
+    <label>${esc(t('Event'))}<select name="eventId">${eventOptions(eventId)}</select></label>
+    <div class="two"><label>${esc(t('Total cost'))}<input name="totalCost" inputmode="decimal"></label>
+    <label>${esc(t('Currency'))}<select name="currency">${CURRENCIES.map(c => opt(c, c, 'AED')).join('')}</select></label></div>
+    <label>${esc(t('Notes'))}<input name="notes" maxlength="500"></label>
+    <button class="btn primary">${esc(t('Save as proposal'))}</button> <button type="button" class="btn ghost" id="cancel">${esc(t('Cancel'))}</button></form>`;
+}
+
+const num = v => { if (v == null || String(v).trim() === '') return null; const n = Number(String(v).replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
+
+function bindNew(kind) {
+  const f = $('#f');
+  const fx = () => { const c = f.currency.value; const l = $('#fxl'); if (l) { l.style.display = c === 'AED' ? 'none' : ''; if (PEGGED[c] && !f.fxRateToAed.value) f.fxRateToAed.value = PEGGED[c]; } };
+  if (kind === 'expense') { f.currency.addEventListener('change', () => { f.fxRateToAed.value = ''; fx(); }); fx(); }
+  $('#cancel').addEventListener('click', () => history.back());
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    let payload, summary;
+    if (kind === 'expense') {
+      const amount = num(d.grossAmount), rate = d.currency === 'AED' ? null : num(d.fxRateToAed);
+      const missing = [!d.description && t('Description'), !(amount > 0) && t('Amount (incl. VAT)'), d.currency !== 'AED' && !(rate > 0) && t('AED per 1 unit')].filter(Boolean);
+      if (missing.length) return toast(t('Please fill in: {0}', missing.join(', ')), 'bad');
+      payload = { description: d.description, category: d.category, grossAmount: amount, currency: d.currency, fxRateToAed: rate, date: d.date,
+        supplier: d.supplier || null, createSupplierIfMissing: !!d.supplier, eventId: d.eventId ? +d.eventId : null, alreadyPaid: !!d.alreadyPaid, paymentMethod: d.alreadyPaid ? d.paymentMethod : null };
+      summary = `${t('Expense')} (${en(d.category)}): ${d.description} – ${d.currency} ${amount.toFixed(2)}`;
+    } else {
+      const cost = num(d.totalCost);
+      if (!d.title || !d.startLocal) return toast(t('Please fill in: {0}', [!d.title && t('Title'), !d.startLocal && t('Start (local time)')].filter(Boolean).join(', ')), 'bad');
+      if (Number.isNaN(cost)) return toast(t('Please fill in: {0}', t('Total cost')), 'bad');
+      payload = { type: d.type, status: d.status, title: d.title, provider: d.provider || null, reference: d.reference || null, bookingReference: d.bookingReference || null,
+        fromLocation: d.fromLocation || null, toLocation: d.toLocation || null, startLocal: d.startLocal, startTimeZone: d.startTimeZone,
+        endLocal: d.endLocal || null, endTimeZone: d.endLocal ? d.endTimeZone : null, eventId: d.eventId ? +d.eventId : null,
+        totalCost: cost, currency: cost != null ? d.currency : null, fxRateToAed: cost != null && d.currency !== 'AED' ? (PEGGED[d.currency] ?? null) : null, notes: d.notes || null };
+      summary = `${en(d.type)}: ${d.title} · ${d.startLocal.replace('T', ' ')}`;
+    }
+    await sync.queueProposal(kind === 'expense' ? 'AddExpense' : 'UpsertTravelItem', payload, summary, d.rationale);
+    toast(t('Saved. It is sent at the next sync and appears on the PC in Approvals.'), 'ok');
+    location.hash = '#/proposals';
+    doSync(false);
+  });
+}
+
+async function renderSettings() {
+  const acc = await auth.account();
+  return `<div class="card list">
+    <div class="li"><span class="muted">${esc(t('Device'))}</span><span class="right">${esc(state.cfg.name)} (#${state.cfg.deviceId})</span></div>
+    <div class="li"><span class="muted">${esc(t('Microsoft account'))}</span><span class="right">${esc(acc ?? '–')}</span></div>
+    <div class="li"><span class="muted">${esc(t('OneDrive folder'))}</span><span class="right">${esc(state.cfg.folder)}</span></div>
+    <div class="li"><span class="muted">${esc(t('Language'))}</span><span class="right"><select id="lang">${opt('de', 'Deutsch', getLang())}${opt('en', 'English', getLang())}</select></span></div>
+    <div class="li"><span class="muted">Version</span><span class="right">${APP_VERSION}</span></div></div>
+    <button class="btn" id="signin2">${esc(t('Sign in with Microsoft'))}</button> <button class="btn ghost" id="signout">${esc(t('Sign out'))}</button>
+    <p><button class="btn danger" id="unpair">${esc(t('Unpair and delete all data on this iPhone'))}</button></p>
+    <p class="muted small">${esc(t('Unofficial private team software – not a Ferrari product.'))}</p>`;
+}
+
+function bindSettings() {
+  $('#lang').addEventListener('change', e => { setLang(e.target.value); route(); });
+  $('#signin2').addEventListener('click', () => auth.signIn(state.cfg.clientId, true));
+  $('#signout').addEventListener('click', async () => { await auth.signOut(); state.needsSignIn = true; route(); });
+  $('#unpair').addEventListener('click', async () => { if (confirm(t('Delete all MM Racing data on this iPhone? Proposals not yet sent are lost.'))) { await store.clear(); location.hash = ''; location.reload(); } });
+}
+
+// ───────────── Pairing ─────────────
+function parsePairing(text) {
+  const i = text.indexOf('pair=');
+  if (i < 0) return null;
+  const p = new URLSearchParams(text.slice(text.lastIndexOf('#', i) + 1 || i));
+  try {
+    const key = p.get('pair');
+    if (b64urlToBytes(key).length !== 32 || !p.get('cid') || !(+p.get('d') > 0)) return null;
+    return { key, deviceId: +p.get('d'), clientId: p.get('cid'), name: p.get('n') || 'iPhone', folder: p.get('f') || 'MM Racing 333 Companion', raw: text.slice(i) };
+  } catch { return null; }
+}
+
+function renderWelcome() {
+  return `<div class="card center"><h2>${esc(t('Welcome'))}</h2><p>${esc(t('Pair this iPhone: on the PC open Settings → Companion app → Show QR code and scan it with the camera.'))}</p>
+    <button class="btn primary" id="paste">${esc(t('Paste pairing'))}</button>
+    <form id="pf" class="form"><label>${esc(t('or paste the pairing link here'))}<textarea name="link" rows="3"></textarea></label><button class="btn">${esc(t('Pair'))}</button></form></div>`;
+}
+
+async function acceptPairing(p) {
+  if (!p) return toast(t('This pairing link is not valid.'), 'bad');
+  const old = await store.get('config');
+  if (old && (old.deviceId !== p.deviceId || old.key !== p.key)) await store.clear();
+  const { raw, ...cfg } = p;
+  await store.set('config', cfg);
+  state.cfg = cfg;
+  return cfg;
+}
+
+function bindWelcome() {
+  $('#paste').addEventListener('click', async () => {
+    try { const p = parsePairing(await navigator.clipboard.readText()); if (await acceptPairing(p)) start(); } catch { toast(t('This pairing link is not valid.'), 'bad'); }
+  });
+  $('#pf').addEventListener('submit', async e => { e.preventDefault(); if (await acceptPairing(parsePairing(new FormData(e.target).get('link') || ''))) start(); });
+}
+
+function renderPairedInSafari(p) {
+  return `<div class="card center"><h2>${esc(t('Paired ✓'))}</h2><p>${esc(t('Paired with {0}.', p.name))}</p>
+    <p>${esc(t('For offline use add the app to your Home Screen: tap Share, then “Add to Home Screen”. Then open it there and tap “Paste pairing”.'))}</p>
+    <button class="btn primary" id="copy">${esc(t('Copy pairing'))}</button> <button class="btn ghost" id="cont">${esc(t('Continue in Safari'))}</button></div>`;
+}
+
+// ───────────── Routing and sync ─────────────
+let toastTimer;
+function toast(text, kind = '') { state.message = { text, kind }; clearTimeout(toastTimer); toastTimer = setTimeout(() => { state.message = null; route(); }, 6000); route(); }
+
+async function route() {
+  setTabs();
+  const [r, a, b] = (location.hash.slice(2) || '').split('/');
+  let html;
+  switch (r) {
+    case 'calendar': html = renderCalendar(); break;
+    case 'event': html = renderEvent(a); break;
+    case 'travel': html = renderTravel(); break;
+    case 'money': html = renderMoney(); break;
+    case 'proposals': html = await renderProposals(); break;
+    case 'new': html = renderNew(a, b); break;
+    case 'settings': html = await renderSettings(); break;
+    default: html = renderOverview();
+  }
+  view().innerHTML = banner() + html;
+  bindCommon();
+  if (r === 'new') bindNew(a);
+  if (r === 'settings') bindSettings();
+  view().querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', async () => { await sync.removeQueued(el.dataset.del); route(); }));
+}
+
+async function doSync(manual) {
+  if (state.syncing || !navigator.onLine) { if (manual && !navigator.onLine) route(); return; }
+  state.syncing = true; route();
+  try {
+    const r = await sync.run();
+    state.bundle = await store.get('bundle');
+    state.lastSync = await store.get('lastSync');
+    state.needsSignIn = false;
+    if (manual) state.message = { text: t('Synchronised: {0} sent, {1} receipts.', r.uploaded, r.receipts), kind: 'ok' };
+  } catch (e) {
+    if (e instanceof auth.SignInRequired) state.needsSignIn = true;
+    else if (e.name === 'WrongKeyError') state.message = { text: t('The data on the PC is a different pairing. Pair this iPhone again.'), kind: 'bad' };
+    else state.message = { text: t('Sync failed: {0}', e.message), kind: 'bad' };
+  } finally { state.syncing = false; route(); }
+}
+
+async function start() {
+  state.cfg = await store.get('config');
+  if (!state.cfg) { document.body.classList.add('bare'); view().innerHTML = renderWelcome(); bindWelcome(); return; }
+  document.body.classList.remove('bare');
+  state.bundle = await store.get('bundle');
+  state.lastSync = await store.get('lastSync');
+  try { await auth.handleRedirect(state.cfg.clientId); } catch (e) { state.message = { text: e.message, kind: 'bad' }; }
+  state.needsSignIn = !(await store.get('auth'));
+  if (state.needsSignIn && !state.bundle) {
+    document.body.classList.add('bare');
+    view().innerHTML = `<div class="card center"><h2>${esc(t('Paired with {0}.', state.cfg.name))}</h2><p>${esc(t('Sign in with the same Microsoft account as on the PC.'))}</p>
+      <button class="btn primary" id="signin">${esc(t('Sign in with Microsoft'))}</button></div>`;
+    $('#signin').addEventListener('click', () => auth.signIn(state.cfg.clientId, true));
+    return;
+  }
+  document.body.classList.remove('bare');
+  route();
+  if (!state.needsSignIn) doSync(false);
+}
+
+async function boot() {
+  window.addEventListener('hashchange', () => { if (state.cfg) route(); });
+  window.addEventListener('online', () => state.cfg && doSync(false));
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.cfg && !state.needsSignIn && (!state.lastSync || Date.now() - Date.parse(state.lastSync) > 5 * 60000)) doSync(false);
+  });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  // Pairing link from the QR code: the key is in the fragment, which never leaves the phone.
+  const p = location.hash.includes('pair=') ? parsePairing(location.hash) : null;
+  if (p) {
+    history.replaceState(null, '', auth.redirectUri());
+    await acceptPairing(p);
+    if (!standalone()) {
+      document.body.classList.add('bare');
+      view().innerHTML = renderPairedInSafari(p);
+      $('#copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(p.raw); $('#copy').textContent = t('Copied.'); } catch { /* clipboard blocked */ } });
+      $('#cont').addEventListener('click', start);
+      return;
+    }
+  }
+  start();
+}
+
+boot();
