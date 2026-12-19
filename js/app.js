@@ -5,7 +5,7 @@ import * as sync from './sync.js';
 import { b64urlToBytes } from './crypto.js';
 import { t, en, locale, getLang, setLang } from './i18n.js';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 const DUBAI = 'Asia/Dubai';
 const $ = s => document.querySelector(s);
 const view = () => $('#view');
