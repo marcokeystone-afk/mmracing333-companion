@@ -6,7 +6,7 @@ import * as cons from './consumables.js';
 import { b64urlToBytes } from './crypto.js';
 import { t, en, locale, getLang, setLang } from './i18n.js';
 
-const APP_VERSION = '1.2.4';
+const APP_VERSION = '1.2.5';
 const DUBAI = 'Asia/Dubai';
 const $ = s => document.querySelector(s);
 const view = () => $('#view');
@@ -194,7 +194,7 @@ function renderEvent(id) {
     ${money ? `<h2>${esc(t('Money'))}</h2><div class="card list">${row(t('Budget'), money.budgetAed ? aed(money.budgetAed) : '–')}${row(t('Actual'), aed(money.actualAed))}${row(t('Committed'), aed(money.committedAed))}${row(t('Outstanding'), aed(money.outstandingAed))}${row(t('Expected final'), aed(money.expectedFinalAed))}</div>` : ''}
     ${travel.length ? `<h2>${esc(t('Travel'))}</h2><div class="card list">${travel.map(travelRow).join('')}</div>` : ''}
     ${[e.technicalSupport, e.driverCoaching, e.transportation, e.tyresAndConsumables].some(Boolean) ? `<h2>${esc(t('Vehicle'))}</h2><div class="card list">${row(t('Technical support'), e.technicalSupport)}${row(t('Driver coaching'), e.driverCoaching)}${row(t('Transportation'), e.transportation)}${row(t('Tyres & consumables'), e.tyresAndConsumables)}</div>` : ''}
-    <button class="btn" data-go="#/new/expense/${e.id}">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel/${e.id}">+ ${esc(t('Record travel'))}</button>`;
+    <button class="btn" data-go="#/new/invoice/${e.id}">📄 ${esc(t('Upload invoice'))}</button> <button class="btn" data-go="#/new/expense/${e.id}">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel/${e.id}">+ ${esc(t('Record travel'))}</button>`;
 }
 
 function travelRow(x) {
@@ -245,12 +245,27 @@ async function renderProposals() {
   const statusText = { Pending: 'Waiting for approval', Applied: 'Applied', Rejected: 'Rejected', Expired: 'Expired', Failed: 'Failed' };
   const withdrawals = new Map(outbox.filter(o => o.kind === 'Withdraw').map(o => [o.payload?.clientRequestId, o]));
   const withdrawText = { Withdrawn: 'Withdrawn', Deleted: 'Deleted', Refused: 'Cannot be deleted here', NotFound: 'Withdrawn', Rejected: 'Withdrawn' };
+  const uploads = new Map((state.bundle?.uploads ?? []).map(u => [u.clientRequestId, u]));
+  const uploadText = { InReview: 'In review on the PC (Invoices)', Approved: 'Approved', Rejected: 'Rejected' };
   const rows = [...outbox].reverse().filter(o => o.kind !== 'Withdraw').map(o => {
-    const pc = fromPc.get(o.clientRequestId), r = receipts[o.clientRequestId];
+    const isUpload = o.kind === 'UploadDocument';
+    let pc = fromPc.get(o.clientRequestId);
+    const r = receipts[o.clientRequestId];
     const w = withdrawals.get(o.clientRequestId), wr = w ? receipts[w.clientRequestId] : null;
-    let st = !o.uploaded ? t('Waiting to upload') : pc ? t(statusText[pc.status] ?? pc.status) : r ? (r.result.changeRequestId ? t('Waiting for approval') : t('Refused')) : t('In OneDrive – waiting for the PC');
-    let cls = pc?.status === 'Applied' ? 'ok' : pc?.status === 'Rejected' || (r && !r.result.changeRequestId) ? 'bad' : 'muted';
-    let note = pc?.note || (r && !r.result.changeRequestId ? r.result.message : '');
+    const accepted = r && (r.result.changeRequestId || (isUpload && r.result.documentId));
+    let st = !o.uploaded ? t('Waiting to upload') : pc ? t(statusText[pc.status] ?? pc.status) : r ? (accepted ? t(isUpload ? 'In review on the PC (Invoices)' : 'Waiting for approval') : t('Refused')) : t('In OneDrive – waiting for the PC');
+    let cls = pc?.status === 'Applied' ? 'ok' : pc?.status === 'Rejected' || (r && !accepted) ? 'bad' : 'muted';
+    let note = pc?.note || (r && !accepted ? r.result.message : '');
+    if (isUpload) {
+      const u = uploads.get(o.clientRequestId);
+      if (u) {
+        st = t(uploadText[u.status] ?? u.status); cls = u.status === 'Approved' ? 'ok' : u.status === 'Rejected' ? 'bad' : 'muted';
+        pc = { status: u.status === 'InReview' ? 'Pending' : u.status === 'Approved' ? 'Applied' : 'Rejected' };
+        note = [u.label, u.grossAmount ? `${u.currency} ${Number(u.grossAmount).toLocaleString('en-US', { minimumFractionDigits: 2 })}` : ''].filter(Boolean).join(' · ');
+      } else if (r?.result.status === 'Duplicate') { st = t('Already on the PC'); cls = 'muted'; note = r.result.message; }
+      const diffs = (r?.result.findings ?? []).filter(f => f.includes('CONSUMABLES_LOG')).map(f => f.replace(/^\w+ CONSUMABLES_LOG: /, ''));
+      if (diffs.length && (!u || u.status === 'InReview')) note = [note, t('Differences to your consumables log: {0}', diffs.join('; '))].filter(Boolean).join(' · ');
+    }
     if (w) {
       st = wr ? t(withdrawText[wr.result.status] ?? wr.result.status) : t('Being deleted – with the next sync');
       cls = wr?.result.status === 'Refused' ? 'bad' : 'muted';
@@ -258,8 +273,8 @@ async function renderProposals() {
     }
     // Deletable: not yet sent, waiting on the PC, or an applied consumables note. Applied money/travel records are corrected on the PC.
     const canDelete = !w && (!o.uploaded || !pc || pc.status === 'Pending' || (pc.status === 'Applied' && o.kind === 'LogConsumables'));
-    // Finished without effect (rejected, expired, failed, refused, withdrawn): only removed from this list; the PC keeps its record.
-    const finished = (pc && ['Rejected', 'Expired', 'Failed'].includes(pc.status)) || (r && !r.result.changeRequestId) || (wr && wr.result.status !== 'Refused');
+    // Finished without effect (rejected, expired, failed, refused, withdrawn, duplicate): only removed from this list; the PC keeps its record.
+    const finished = (pc && ['Rejected', 'Expired', 'Failed'].includes(pc.status)) || (r && !accepted) || r?.result.status === 'Duplicate' || (wr && wr.result.status !== 'Refused');
     const hideBtn = finished ? `<button class="btn small ghost" data-hide="${esc(o.clientRequestId)}">${esc(t('Remove from list'))}</button>` : '';
     return `<div class="li stack"><div><div>${esc(o.summary)}</div><div class="muted">${esc(new Date(o.created).toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div>
       ${note ? `<div class="muted">${esc(note)}</div>` : ''}</div>
@@ -268,6 +283,7 @@ async function renderProposals() {
   return `${state.bundle && !state.bundle.proposalsEnabled ? `<div class="banner warn">${esc(t('Proposals are switched off on the PC (Settings → Companion app).'))}</div>` : ''}
     <p class="muted">${esc(t('Changes are only proposals: nothing is changed until you approve them on the PC.'))}</p>
     <button class="btn primary" data-go="#/new/consumables${activeEvent() ? '/' + activeEvent().id : ''}">🎙 ${esc(t('Record consumables'))}</button>
+    <button class="btn primary" data-go="#/new/invoice${activeEvent() ? '/' + activeEvent().id : ''}">📄 ${esc(t('Upload invoice'))}</button>
     <button class="btn" data-go="#/new/expense">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel">+ ${esc(t('Record travel'))}</button>
     <div class="card list">${rows || `<div class="muted">${esc(t('Nothing proposed yet.'))}</div>`}</div>`;
 }
@@ -347,6 +363,13 @@ function bindConsumables() {
 
 function renderNew(kind, eventId) {
   if (kind === 'consumables') return renderConsumables();
+  if (kind === 'invoice') return `<h2>📄 ${esc(t('Upload invoice'))}</h2><form id="f" class="card form">
+    <p class="muted small">${esc(t('Photo or PDF of an invoice or receipt. The PC reads it, compares it with your consumables log and puts it into Invoices for your review.'))}</p>
+    <label class="filepick"><span class="btn primary big">📷 ${esc(t('Take photo or choose file'))}</span><input type="file" name="file" id="invfile" accept="image/*,application/pdf"></label>
+    <div id="fileinfo" class="muted"></div>
+    <label>${esc(t('Event'))}<select name="eventId">${eventOptions(eventId)}</select></label>
+    <label>${esc(t('Note (optional)'))}<input name="note" maxlength="300"></label>
+    <button class="btn primary" id="send" disabled>${esc(t('Save for upload'))}</button> <button type="button" class="btn ghost" id="cancel">${esc(t('Cancel'))}</button></form>`;
   const ev = eventId ? eventById(+eventId) : null;
   const tz = circuit(ev?.circuitId)?.timeZoneId || DUBAI;
   if (kind === 'expense') return `<h2>${esc(t('Record expense'))}</h2><form id="f" class="card form">
@@ -382,7 +405,58 @@ function renderNew(kind, eventId) {
 
 const num = v => { if (v == null || String(v).trim() === '') return null; const n = Number(String(v).replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
 
+/** Photos are scaled down to JPEG (max. 2400 px) so they upload quickly and stay readable for OCR; PDFs are sent as they are. */
+async function prepareUpload(file) {
+  const MAX = 6 * 1024 * 1024;
+  const toB64 = buf => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
+  const base = (file.name || 'invoice').replace(/\.[^.]+$/, '').replace(/[^\w\- ]+/g, '').slice(0, 60) || 'invoice';
+  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
+    if (file.size > MAX) throw new Error(t('The PDF is larger than 6 MB.'));
+    return { fileName: base + '.pdf', contentType: 'application/pdf', base64: toB64(await file.arrayBuffer()), size: file.size };
+  }
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  let q = 0.85, blob;
+  do { blob = await new Promise(res => c.toBlob(res, 'image/jpeg', q)); q -= 0.15; } while (blob.size > MAX && q > 0.3);
+  if (blob.size > MAX) throw new Error(t('The photo is too large.'));
+  return { fileName: base + '.jpg', contentType: 'image/jpeg', base64: toB64(await blob.arrayBuffer()), size: blob.size };
+}
+
+function bindInvoice() {
+  const f = $('#f');
+  let prepared = null;
+  $('#cancel').addEventListener('click', () => history.back());
+  $('#invfile').addEventListener('change', async e => {
+    const file = e.target.files?.[0];
+    prepared = null; $('#send').disabled = true;
+    if (!file) { $('#fileinfo').textContent = ''; return; }
+    $('#fileinfo').textContent = t('Preparing…');
+    try {
+      prepared = await prepareUpload(file);
+      $('#fileinfo').textContent = `✓ ${prepared.fileName} · ${(prepared.size / 1024 / 1024).toFixed(1)} MB`;
+      $('#send').disabled = false;
+    } catch (err) { $('#fileinfo').textContent = t('Could not read the file: {0}', err.message); }
+  });
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    if (!prepared) return toast(t('Please take a photo or choose a file first.'), 'bad');
+    const d = Object.fromEntries(new FormData(f));
+    const e = d.eventId ? eventById(+d.eventId) : null;
+    const summary = `${t('Invoice')}: ${prepared.fileName}${e ? ' – ' + eventTitle(e) : ''}`;
+    await sync.queueProposal('UploadDocument', { eventId: e ? e.id : null, note: d.note || null }, summary, null,
+      { fileName: prepared.fileName, contentType: prepared.contentType, base64: prepared.base64 });
+    toast(t('Saved. It is sent at the next sync and appears on the PC in Invoices.'), 'ok');
+    location.hash = '#/proposals';
+    doSync(false);
+  });
+}
+
 function bindNew(kind) {
+  if (kind === 'invoice') return bindInvoice();
   const f = $('#f');
   const fx = () => { const c = f.currency.value; const l = $('#fxl'); if (l) { l.style.display = c === 'AED' ? 'none' : ''; if (PEGGED[c] && !f.fxRateToAed.value) f.fxRateToAed.value = PEGGED[c]; } };
   if (kind === 'expense') { f.currency.addEventListener('change', () => { f.fxRateToAed.value = ''; fx(); }); fx(); }
