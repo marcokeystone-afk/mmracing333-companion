@@ -5,7 +5,7 @@ import * as sync from './sync.js';
 import { b64urlToBytes } from './crypto.js';
 import { t, en, locale, getLang, setLang } from './i18n.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const DUBAI = 'Asia/Dubai';
 const $ = s => document.querySelector(s);
 const view = () => $('#view');
@@ -353,6 +353,16 @@ async function route() {
   view().querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', async () => { await sync.removeQueued(el.dataset.del); route(); }));
 }
 
+async function driveHint(e) {
+  const acc = (await auth.account()) ?? '–';
+  if (e.status === 423) return t('The OneDrive of {0} is locked (no OneDrive licence in that organisation). Sign in with the account that is connected on the PC.', acc);
+  if (e.status === 401) return t('Microsoft no longer accepts the sign-in. Settings → Sign in with Microsoft.');
+  if (e.status === 403) return t('Microsoft refused access to the OneDrive of {0}. Sign in with the account that is connected on the PC.', acc);
+  if (e.status === 404) return t('A file in OneDrive was not found ({0}). Tap Synchronise again; if it stays, synchronise on the PC first.', e.message);
+  if (e.status === 429 || e.status >= 500) return t('OneDrive is busy right now ({0}). Try again in a few minutes.', e.message);
+  return e.message;
+}
+
 async function doSync(manual) {
   if (state.syncing || !navigator.onLine) { if (manual && !navigator.onLine) route(); return; }
   state.syncing = true; route();
@@ -361,10 +371,13 @@ async function doSync(manual) {
     state.bundle = await store.get('bundle');
     state.lastSync = await store.get('lastSync');
     state.needsSignIn = false;
-    if (manual) state.message = { text: t('Synchronised: {0} sent, {1} receipts.', r.uploaded, r.receipts), kind: 'ok' };
+    if (!r.snapshot && !state.bundle) state.message = { text: t('No data for this iPhone in the OneDrive of {0} yet. The PC must be connected to the same Microsoft account and have synchronised once.', (await auth.account()) ?? '–'), kind: 'bad' };
+    else if (manual) state.message = { text: t('Synchronised: {0} sent, {1} receipts.', r.uploaded, r.receipts), kind: 'ok' };
   } catch (e) {
     if (e instanceof auth.SignInRequired) state.needsSignIn = true;
     else if (e.name === 'WrongKeyError') state.message = { text: t('The data on the PC is a different pairing. Pair this iPhone again.'), kind: 'bad' };
+    else if (e.name === 'DriveError') state.message = { text: t('Sync failed: {0}', await driveHint(e)), kind: 'bad' };
+    else if (e instanceof TypeError) state.message = { text: t('Sync failed: {0}', t('No connection to OneDrive. Check the internet connection and try again.')), kind: 'bad' };
     else state.message = { text: t('Sync failed: {0}', e.message), kind: 'bad' };
   } finally { state.syncing = false; route(); }
 }

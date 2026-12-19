@@ -9,7 +9,7 @@ export class Drive {
     if (type) headers['Content-Type'] = type;
     const res = await fetch(url, { method, headers, body });
     if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`OneDrive ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw await driveError(res);
     return res;
   }
   async list(folder) {
@@ -25,15 +25,28 @@ export class Drive {
     return out;
   }
   async readText(rel) {
-    const res = await this.req('GET', `${GRAPH}/root:/${this.path(rel)}?$select=id,@microsoft.graph.downloadUrl`);
+    // No $select: OneDrive for Business (SharePoint) leaves the download link out when it is selected explicitly.
+    const res = await this.req('GET', `${GRAPH}/root:/${this.path(rel)}`);
     if (!res) return null;
     const meta = await res.json();
-    const dl = await fetch(meta['@microsoft.graph.downloadUrl']); // pre-authenticated, short-lived link
-    if (!dl.ok) throw new Error('OneDrive download ' + dl.status);
+    const link = meta['@microsoft.graph.downloadUrl'] || meta['@content.downloadUrl'];
+    // Pre-authenticated, short-lived link (no Authorization header, so no CORS preflight). Fallback: /content with the token.
+    const dl = link ? await fetch(link) : await this.req('GET', `${GRAPH}/items/${encodeURIComponent(meta.id)}/content`);
+    if (!dl) return null;
+    if (!dl.ok) throw await driveError(dl);
     return dl.text();
   }
   async writeText(rel, text) {
     await this.req('PUT', `${GRAPH}/root:/${this.path(rel)}:/content?@microsoft.graph.conflictBehavior=replace`, text, 'application/json');
   }
   async remove(item) { await this.req('DELETE', `${GRAPH}/items/${encodeURIComponent(item.id)}`); }
+}
+
+/** Error with the HTTP status and Graph error code, so the app can explain it. */
+async function driveError(res) {
+  let code = '', text = '';
+  try { text = await res.text(); code = JSON.parse(text).error?.code ?? ''; } catch { /* not JSON */ }
+  const e = new Error(`OneDrive ${res.status}${code ? ' ' + code : ''}`);
+  e.name = 'DriveError'; e.status = res.status; e.code = code; e.detail = text.slice(0, 200);
+  return e;
 }
