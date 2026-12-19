@@ -2,10 +2,11 @@
 import * as store from './store.js';
 import * as auth from './auth.js';
 import * as sync from './sync.js';
+import * as cons from './consumables.js';
 import { b64urlToBytes } from './crypto.js';
 import { t, en, locale, getLang, setLang } from './i18n.js';
 
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.2.3';
 const DUBAI = 'Asia/Dubai';
 const $ = s => document.querySelector(s);
 const view = () => $('#view');
@@ -36,6 +37,14 @@ const dates = e => e.startDate ? (e.endDate && e.endDate !== e.startDate ? `${da
 const S = () => state.bundle?.snapshot;
 const circuit = id => S()?.circuits.find(c => c.id === id);
 const eventById = id => S()?.events.find(e => e.id === id);
+/** Event that is running today, else the closest one within three days (the one to log consumables for). */
+function activeEvent() {
+  const list = (S()?.events ?? []).filter(e => e.status !== 'Cancelled' && e.startDate);
+  const running = list.find(e => daysUntil(e.startDate) <= 0 && daysUntil(e.endDate ?? e.startDate) >= 0);
+  if (running) return running;
+  const near = list.map(e => ({ e, d: Math.min(Math.abs(daysUntil(e.startDate)), Math.abs(daysUntil(e.endDate ?? e.startDate))) })).filter(x => x.d <= 3).sort((a, b) => a.d - b.d);
+  return near[0]?.e ?? null;
+}
 function upcomingEvents() {
   const today = todayIso();
   return (S()?.events ?? []).filter(e => e.status !== 'Cancelled' && (e.endDate ?? e.startDate ?? '') >= today).sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? ''));
@@ -80,12 +89,14 @@ function renderOverview() {
   const s = S();
   if (!s) return `<div class="card"><p>${esc(t('No data yet. The PC publishes it at its next sync (the MM Racing app must be open).'))}</p></div>`;
   const next = upcomingEvents()[0];
+  const active = state.bundle?.proposalsEnabled ? activeEvent() : null;
   const m = s.summary;
   const now = new Date().toISOString();
   const sched = s.schedule.filter(i => i.startUtc >= now).slice(0, 5);
   return `
     ${state.bundle.crestPngBase64 ? `<div class="hero"><img src="data:image/png;base64,${state.bundle.crestPngBase64}" alt=""><div><div class="brand">MM RACING 333</div><div class="muted">${esc(state.bundle.deviceName)}</div></div></div>` : ''}
     ${s.demo ? `<div class="banner warn">${esc(t('Demo data'))}</div>` : ''}
+    ${active ? `<button class="btn primary big" data-go="#/new/consumables/${active.id}">🎙 ${esc(t('Record consumables'))}<span class="sub">${esc(eventTitle(active))}</span></button>` : ''}
     <h2>${esc(t('Next event'))}</h2>
     ${next ? eventCard(next) : `<div class="card muted">${esc(t('No upcoming event'))}</div>`}
     <div class="kpis">
@@ -109,6 +120,22 @@ function renderCalendar() {
     + group(t('Other events'), ev.filter(e => !['ClubChallengeRound', 'OwnersClubTrackday'].includes(e.category)));
 }
 
+function consumablesSection(e) {
+  const tz = circuit(e.circuitId)?.timeZoneId || DUBAI;
+  const logged = (state.bundle?.consumables ?? []).filter(l => l.eventId === e.id).map(l => `<div class="li stack"><div>
+      <div class="muted">${esc(l.recordedUtc ? at(l.recordedUtc, tz) : dateOnly(l.date))} · ${esc(t('Applied'))}</div>
+      <div>${esc(l.items.length ? l.items.map(i => `${i.quantity} × ${cons.itemLabel(i)}`).join(', ') : t('no items recognised'))}</div>
+      ${l.transcript ? `<div class="muted small">„${esc(l.transcript)}“</div>` : ''}</div></div>`);
+  const waiting = (state.outbox ?? []).filter(o => o.kind === 'LogConsumables' && o.payload.eventId === e.id && !isApplied(o))
+    .map(o => `<div class="li stack"><div><div class="muted">${esc(new Date(o.created).toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))} · ${esc(o.uploaded ? t('Waiting for approval') : t('Waiting to upload'))}</div>
+      <div>${esc(o.summary)}</div></div></div>`);
+  const rows = [...logged, ...waiting];
+  return `<h2>${esc(t('Consumables at the track'))}</h2>
+    ${rows.length ? `<div class="card list">${rows.join('')}</div>` : ''}
+    ${state.bundle?.proposalsEnabled ? `<button class="btn primary big" data-go="#/new/consumables/${e.id}">🎙 ${esc(t('Record consumables'))}</button>` : ''}`;
+}
+function isApplied(o) { return (state.bundle?.proposals ?? []).some(p => p.clientRequestId === o.clientRequestId && p.status !== 'Pending'); }
+
 function renderEvent(id) {
   const e = eventById(+id);
   if (!e) return `<div class="card">–</div>`;
@@ -123,6 +150,7 @@ function renderEvent(id) {
       <div class="${e.dateVerified ? 'ok' : 'warnline'}">${e.dateVerified ? '✓ ' + esc(t('Date verified')) : '⚠ ' + esc(t('Date not yet verified'))}</div></div>
     ${c ? `<h2>${esc(t('Circuit'))}</h2><div class="card list">${row(t('Circuit'), c.name)}${row('', [c.city, c.country].filter(Boolean).join(', '))}${row(t('Time zone'), c.timeZoneId)}${row('km', c.lapLengthKm ? c.lapLengthKm + ' km' : '')}</div>` : ''}
     ${sched.length ? `<h2>${esc(t('Schedule'))}</h2><div class="card list">${sched.map(scheduleRow).join('')}</div>` : ''}
+    ${consumablesSection(e)}
     ${money ? `<h2>${esc(t('Money'))}</h2><div class="card list">${row(t('Budget'), money.budgetAed ? aed(money.budgetAed) : '–')}${row(t('Actual'), aed(money.actualAed))}${row(t('Committed'), aed(money.committedAed))}${row(t('Outstanding'), aed(money.outstandingAed))}${row(t('Expected final'), aed(money.expectedFinalAed))}</div>` : ''}
     ${travel.length ? `<h2>${esc(t('Travel'))}</h2><div class="card list">${travel.map(travelRow).join('')}</div>` : ''}
     ${[e.technicalSupport, e.driverCoaching, e.transportation, e.tyresAndConsumables].some(Boolean) ? `<h2>${esc(t('Vehicle'))}</h2><div class="card list">${row(t('Technical support'), e.technicalSupport)}${row(t('Driver coaching'), e.driverCoaching)}${row(t('Transportation'), e.transportation)}${row(t('Tyres & consumables'), e.tyresAndConsumables)}</div>` : ''}
@@ -179,6 +207,7 @@ async function renderProposals() {
   }).join('');
   return `${state.bundle && !state.bundle.proposalsEnabled ? `<div class="banner warn">${esc(t('Proposals are switched off on the PC (Settings → Companion app).'))}</div>` : ''}
     <p class="muted">${esc(t('Changes are only proposals: nothing is changed until you approve them on the PC.'))}</p>
+    <button class="btn primary" data-go="#/new/consumables${activeEvent() ? '/' + activeEvent().id : ''}">🎙 ${esc(t('Record consumables'))}</button>
     <button class="btn" data-go="#/new/expense">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel">+ ${esc(t('Record travel'))}</button>
     <div class="card list">${rows || `<div class="muted">${esc(t('Nothing proposed yet.'))}</div>`}</div>`;
 }
@@ -198,7 +227,66 @@ function zones() {
   return [...new Set([DUBAI, ...(S()?.circuits ?? []).map(c => c.timeZoneId), 'Asia/Bahrain', 'Asia/Riyadh', 'Asia/Qatar', 'Asia/Kuwait', 'Asia/Muscat', 'Europe/Rome', 'Europe/Berlin', 'Europe/London'].filter(Boolean))];
 }
 
+function renderConsumables() {
+  const d = cons.draft;
+  const recBtn = d.recording
+    ? `<button type="button" class="rec on" id="rec"><span class="dot"></span><span id="rect">${cons.mmss(d.seconds)}</span><small>${esc(t('Tap to stop'))}</small></button>`
+    : `<button type="button" class="rec" id="rec" ${cons.supported() ? '' : 'disabled'}><span class="mic">🎙</span><small>${esc(d.audio ? t('Record again') : t('Tap and speak'))}</small></button>`;
+  const quick = cons.QUICK.map(q => {
+    const n = d.counts[q.id] || 0;
+    return `<div class="qrow ${n ? 'on' : ''}"><span>${esc(t(q.label))}</span><span class="step"><button type="button" class="btn small ghost" data-dec="${q.id}" ${n ? '' : 'disabled'}>−</button><b>${n}</b><button type="button" class="btn small ghost" data-inc="${q.id}">+</button></span></div>`;
+  }).join('');
+  return `<h2>🎙 ${esc(t('Record consumables'))}</h2>
+    <form id="f" class="card form">
+      <label>${esc(t('Event'))}<select name="eventId" id="cev">${eventOptions(d.eventId)}</select></label>
+      <p class="muted small">${esc(t('Say what was changed or used, e.g. “two sets of slicks, new brake pads at the front”. Works offline – it is sent at the next sync and checked by you on the PC.'))}</p>
+      <div class="center">${recBtn}</div>
+      ${cons.supported() ? '' : `<p class="warnline">${esc(t('Voice recording is not available here. Use the microphone key of the keyboard in the text field instead.'))}</p>`}
+      ${d.audio ? `<div class="audio"><audio controls src="${d.audio.url}"></audio><button type="button" class="btn small ghost" id="discard">${esc(t('Delete recording'))}</button></div>` : ''}
+      <label>${esc(t('Or type / dictate (microphone key on the keyboard)'))}<textarea name="text" id="ctext" rows="3" maxlength="1000">${esc(d.text)}</textarea></label>
+      <details ${Object.values(d.counts).some(Boolean) ? 'open' : ''}><summary>${esc(t('Quick count (optional)'))}</summary>${quick}</details>
+      <button class="btn primary">${esc(t('Save'))}</button> <button type="button" class="btn ghost" id="cancel">${esc(t('Cancel'))}</button>
+    </form>`;
+}
+
+function bindConsumables() {
+  const d = cons.draft, f = $('#f');
+  $('#cev').addEventListener('change', e => { d.eventId = e.target.value ? +e.target.value : null; });
+  $('#ctext').addEventListener('input', e => { d.text = e.target.value; });
+  $('#cancel').addEventListener('click', () => { cons.stopRecording(); cons.reset(null); history.back(); });
+  $('#discard')?.addEventListener('click', () => { cons.discardAudio(); route(); });
+  view().querySelectorAll('[data-inc]').forEach(b => b.addEventListener('click', () => { d.counts[b.dataset.inc] = (d.counts[b.dataset.inc] || 0) + 1; route(); }));
+  view().querySelectorAll('[data-dec]').forEach(b => b.addEventListener('click', () => { d.counts[b.dataset.dec] = Math.max(0, (d.counts[b.dataset.dec] || 0) - 1); route(); }));
+  $('#rec').addEventListener('click', async () => {
+    if (d.recording) { cons.stopRecording(); return; }
+    try {
+      cons.discardAudio();
+      await cons.startRecording(s => { const el = $('#rect'); if (el) el.textContent = cons.mmss(s); }, () => route());
+      route();
+    } catch (e) { toast(t('The microphone could not be started ({0}). Allow microphone access for this app in the iPhone settings.', e.message || e.name), 'bad'); }
+  });
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    if (d.recording) cons.stopRecording();
+    if (!d.eventId) return toast(t('Please fill in: {0}', t('Event')), 'bad');
+    const its = cons.items();
+    if (!d.audio && !d.text.trim() && !its.length) return toast(t('Record a voice note, type a text or count at least one item.'), 'bad');
+    const e = eventById(d.eventId);
+    const tz = circuit(e?.circuitId)?.timeZoneId || DUBAI;
+    const payload = { eventId: d.eventId, date: new Date().toLocaleDateString('en-CA', { timeZone: tz }), recordedUtc: new Date().toISOString(),
+      text: d.text.trim() || null, items: its };
+    const attachment = d.audio ? { fileName: `voice-note-${Date.now()}${d.audio.ext}`, contentType: d.audio.type, base64: await cons.audioBase64(d.audio.blob) } : null;
+    const summary = `${t('Consumables')} – ${e ? eventTitle(e) : '#' + d.eventId}: ${cons.summary(d.audio?.seconds, its, d.text.trim())}`;
+    await sync.queueProposal('LogConsumables', payload, summary, null, attachment, d.audio?.seconds ?? null);
+    cons.reset(null);
+    toast(t('Saved. It is sent at the next sync and appears on the PC in Approvals.'), 'ok');
+    location.hash = `#/event/${payload.eventId}`;
+    doSync(false);
+  });
+}
+
 function renderNew(kind, eventId) {
+  if (kind === 'consumables') return renderConsumables();
   const ev = eventId ? eventById(+eventId) : null;
   const tz = circuit(ev?.circuitId)?.timeZoneId || DUBAI;
   if (kind === 'expense') return `<h2>${esc(t('Record expense'))}</h2><form id="f" class="card form">
@@ -335,6 +423,12 @@ function toast(text, kind = '') { state.message = { text, kind }; clearTimeout(t
 async function route() {
   setTabs();
   const [r, a, b] = (location.hash.slice(2) || '').split('/');
+  if (location.hash !== state.lastHash) {
+    if (r === 'new' && a === 'consumables') cons.reset(b ? +b : activeEvent()?.id ?? upcomingEvents()[0]?.id ?? null);
+    else if (cons.draft.recording) cons.stopRecording();
+    state.lastHash = location.hash;
+  }
+  state.outbox = (await store.get('outbox')) ?? [];
   let html;
   switch (r) {
     case 'calendar': html = renderCalendar(); break;
@@ -348,7 +442,7 @@ async function route() {
   }
   view().innerHTML = banner() + html;
   bindCommon();
-  if (r === 'new') bindNew(a);
+  if (r === 'new') { if (a === 'consumables') bindConsumables(); else bindNew(a); }
   if (r === 'settings') bindSettings();
   view().querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', async () => { await sync.removeQueued(el.dataset.del); route(); }));
 }

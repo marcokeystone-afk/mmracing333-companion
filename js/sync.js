@@ -6,10 +6,10 @@ import { seal, open, b64urlToBytes } from './crypto.js';
 
 export async function config() { return store.get('config'); }
 
-export async function queueProposal(kind, payload, summary, rationale) {
+export async function queueProposal(kind, payload, summary, rationale, attachment = null, audioSeconds = null) {
   const id = 'iphone-' + Date.now().toString(36) + '-' + Array.from(crypto.getRandomValues(new Uint8Array(4)), b => b.toString(16).padStart(2, '0')).join('');
   const outbox = (await store.get('outbox')) ?? [];
-  outbox.push({ clientRequestId: id, kind, payload, summary, rationale: rationale || null, created: new Date().toISOString(), uploaded: null });
+  outbox.push({ clientRequestId: id, kind, payload, summary, rationale: rationale || null, attachment, audioSeconds, created: new Date().toISOString(), uploaded: null });
   await store.set('outbox', outbox);
   return id;
 }
@@ -30,9 +30,10 @@ export async function run() {
   // 1. Proposals made offline (idempotent on the PC thanks to clientRequestId, so a retry is harmless)
   const outbox = (await store.get('outbox')) ?? [];
   for (const o of outbox.filter(o => !o.uploaded)) {
-    const body = { kind: o.kind, payload: o.payload, clientRequestId: o.clientRequestId, rationale: o.rationale };
+    const body = { kind: o.kind, payload: o.payload, clientRequestId: o.clientRequestId, rationale: o.rationale, attachment: o.attachment ?? null };
     await drive.writeText(`${base}/outbox/${o.clientRequestId}.json`, await seal(JSON.stringify(body), key, 'proposal'));
     o.uploaded = new Date().toISOString();
+    o.attachment = null; // the voice note is in OneDrive now; keep the phone's storage small
     result.uploaded++;
     await store.set('outbox', outbox);
   }
