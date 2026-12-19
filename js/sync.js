@@ -49,7 +49,7 @@ export async function forgetCopy() {
   await store.del('lastTransfer');
 }
 
-export async function run(force = false) {
+export async function run(force = false, appVersion = null) {
   const cfg = await config();
   if (!cfg) throw new Error('not paired');
   const key = b64urlToBytes(cfg.key);
@@ -94,6 +94,9 @@ export async function run(force = false) {
       result.snapshot = true;
     }
   }
+  // 4. Tell the PC that this phone synced (shown as "last seen" on the PC). Never fails the sync.
+  try { await drive.writeText(`${base}/seen/status.json`, await seal(JSON.stringify({ seenUtc: new Date().toISOString(), appVersion }), key, 'status')); }
+  catch (e) { console.warn('status', e); }
   await store.set('lastSync', new Date().toISOString());
   return result;
 }

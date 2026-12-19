@@ -6,7 +6,7 @@ import * as cons from './consumables.js';
 import { b64urlToBytes } from './crypto.js';
 import { t, en, locale, getLang, setLang } from './i18n.js';
 
-const APP_VERSION = '1.2.5';
+const APP_VERSION = '1.2.6';
 const DUBAI = 'Asia/Dubai';
 const $ = s => document.querySelector(s);
 const view = () => $('#view');
@@ -615,7 +615,7 @@ async function doSync(manual, force = false) {
   state.syncing = true; route();
   try {
     if (force) { await sync.forgetCopy(); state.bundle = null; state.lastTransfer = null; }
-    const r = await sync.run(force);
+    const r = await sync.run(force, APP_VERSION);
     state.bundle = await store.get('bundle');
     state.lastSync = await store.get('lastSync');
     state.lastTransfer = await store.get('lastTransfer');
