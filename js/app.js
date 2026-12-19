@@ -6,7 +6,7 @@ import * as cons from './consumables.js';
 import { b64urlToBytes } from './crypto.js';
 import { t, en, locale, getLang, setLang } from './i18n.js';
 
-const APP_VERSION = '1.2.3';
+const APP_VERSION = '1.2.4';
 const DUBAI = 'Asia/Dubai';
 const $ = s => document.querySelector(s);
 const view = () => $('#view');
@@ -35,6 +35,35 @@ const dates = e => e.startDate ? (e.endDate && e.endDate !== e.startDate ? `${da
 
 // ───────────── Data helpers ─────────────
 const S = () => state.bundle?.snapshot;
+
+// ───────────── Finance: the PC sends the figures for every season selection (same engine as the desktop dashboard) ─────────────
+const views = () => state.bundle?.finance ?? [];
+function scopeLabel(v) {
+  if (!v) return t('All seasons');
+  if (v.key === 'current') return t('Current season ({0})', v.seasonName);
+  if (v.key === 'previous') return t('Previous season ({0})', v.seasonName);
+  if (v.key === 'all') return t('All seasons');
+  return t('Season {0}', v.seasonName);
+}
+function view_() {
+  const vs = views();
+  const key = localStorage.getItem('scope');
+  return vs.find(v => v.key === key) ?? vs.find(v => v.isDefault) ?? vs[0] ?? null;
+}
+function scopeSelect() {
+  const vs = views(), cur = view_();
+  if (!vs.length) return `<p class="muted small">${esc(t('All seasons'))} – ${esc(t('Update the desktop app to 1.2.4 for the season selection.'))}</p>`;
+  return `<label class="scope">${esc(t('Season'))}<select id="scope">${vs.map(v => `<option value="${esc(v.key)}" ${v === cur ? 'selected' : ''}>${esc(scopeLabel(v))}</option>`).join('')}</select></label>`;
+}
+function bindScope() { $('#scope')?.addEventListener('change', e => { try { localStorage.setItem('scope', e.target.value); } catch { /* private mode */ } route(); }); }
+/** Figures of the selected season, or (older PC version) the old all-seasons summary. */
+function money() {
+  const v = view_(), m = S()?.summary;
+  if (v) return { label: scopeLabel(v), costs: v.operatingAed, budget: v.budgetAed, invoiced: v.invoicedAed, paid: v.paidAed, outstanding: v.outstandingAed,
+    overdue: v.overdueAed, committed: v.committedAed, payables: v.openPayables };
+  return m ? { label: t('All seasons'), costs: m.currentSeasonCostsAed, budget: m.currentSeasonBudgetAed, invoiced: null, paid: null, outstanding: m.outstandingAed,
+    overdue: m.overdueAed, committed: m.committedAed, payables: m.openPayables.map(p => ({ ...p, outstandingAed: p.outstandingAed, overdue: p.overdue })) } : null;
+}
 const circuit = id => S()?.circuits.find(c => c.id === id);
 const eventById = id => S()?.events.find(e => e.id === id);
 /** Event that is running today, else the closest one within three days (the one to log consumables for). */
@@ -57,13 +86,17 @@ function setTabs() {
   document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
 }
 
+const stamp = iso => iso ? new Date(iso).toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: DUBAI }) : t('never');
+
 function banner() {
-  const last = state.lastSync ? new Date(state.lastSync).toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : t('never');
+  const last = stamp(state.lastTransfer);
   let html = '';
   if (state.needsSignIn) html += `<div class="banner warn">${esc(t('Sign in to Microsoft again to synchronise. Your data stays available.'))}<button class="btn small" id="signin">${esc(t('Sign in with Microsoft'))}</button></div>`;
   else if (!navigator.onLine) html += `<div class="banner">${esc(t('Offline – showing the copy from {0}.', last))}</div>`;
   if (state.message) html += `<div class="banner ${state.message.kind}">${esc(state.message.text)}</div>`;
-  html += `<div class="syncline"><span>${esc(t('Last sync {0}', last))}</span><button class="btn small ghost" id="syncbtn" ${state.syncing ? 'disabled' : ''}>${esc(state.syncing ? t('Synchronising…') : t('Synchronise'))}</button></div>`;
+  const pub = state.bundle?.publishedUtc;
+  if (pub && Date.now() - Date.parse(pub) > 24 * 3600e3) html += `<div class="banner warn">${esc(t('The data is from {0}. The PC has not published newer data since (the MM Racing app must be open on the PC).', stamp(pub)))}</div>`;
+  html += `<div class="syncline"><span>${esc(t('Data from PC {0}', stamp(pub)))}<br>${esc(t('Last successful transfer {0}', last))}</span><button class="btn small ghost" id="syncbtn" ${state.syncing ? 'disabled' : ''}>${esc(state.syncing ? t('Synchronising…') : t('Synchronise'))}</button></div>`;
   return html;
 }
 
@@ -90,7 +123,7 @@ function renderOverview() {
   if (!s) return `<div class="card"><p>${esc(t('No data yet. The PC publishes it at its next sync (the MM Racing app must be open).'))}</p></div>`;
   const next = upcomingEvents()[0];
   const active = state.bundle?.proposalsEnabled ? activeEvent() : null;
-  const m = s.summary;
+  const m = money();
   const now = new Date().toISOString();
   const sched = s.schedule.filter(i => i.startUtc >= now).slice(0, 5);
   return `
@@ -99,9 +132,10 @@ function renderOverview() {
     ${active ? `<button class="btn primary big" data-go="#/new/consumables/${active.id}">🎙 ${esc(t('Record consumables'))}<span class="sub">${esc(eventTitle(active))}</span></button>` : ''}
     <h2>${esc(t('Next event'))}</h2>
     ${next ? eventCard(next) : `<div class="card muted">${esc(t('No upcoming event'))}</div>`}
+    <div class="muted small scopehint">${esc(m.label)}</div>
     <div class="kpis">
-      <div class="kpi"><div class="label">${esc(t('Season costs'))}</div><div class="value">${aed(m.currentSeasonCostsAed)}</div><div class="muted">${esc(t('Budget'))} ${aed(m.currentSeasonBudgetAed)}</div></div>
-      <div class="kpi"><div class="label">${esc(t('Outstanding'))}</div><div class="value">${aed(m.outstandingAed)}</div><div class="${m.overdueAed > 0 ? 'bad' : 'muted'}">${esc(t('Overdue'))} ${aed(m.overdueAed)}</div></div>
+      <div class="kpi"><div class="label">${esc(t('Costs'))}</div><div class="value">${aed(m.costs)}</div><div class="muted">${esc(t('Budget'))} ${aed(m.budget)}</div></div>
+      <div class="kpi"><div class="label">${esc(t('Outstanding'))}</div><div class="value">${aed(m.outstanding)}</div><div class="${m.overdue > 0 ? 'bad' : 'muted'}">${esc(t('Overdue'))} ${aed(m.overdue)}</div></div>
     </div>
     ${sched.length ? `<h2>${esc(t('Upcoming'))}</h2><div class="card list">${sched.map(i => scheduleRow(i)).join('')}</div>` : ''}`;
 }
@@ -122,18 +156,23 @@ function renderCalendar() {
 
 function consumablesSection(e) {
   const tz = circuit(e.circuitId)?.timeZoneId || DUBAI;
-  const logged = (state.bundle?.consumables ?? []).filter(l => l.eventId === e.id).map(l => `<div class="li stack"><div>
+  const logged = (state.bundle?.consumables ?? []).filter(l => l.eventId === e.id && !withdrawing(l.clientRequestId)).map(l => `<div class="li stack"><div>
       <div class="muted">${esc(l.recordedUtc ? at(l.recordedUtc, tz) : dateOnly(l.date))} · ${esc(t('Applied'))}</div>
       <div>${esc(l.items.length ? l.items.map(i => `${i.quantity} × ${cons.itemLabel(i)}`).join(', ') : t('no items recognised'))}</div>
-      ${l.transcript ? `<div class="muted small">„${esc(l.transcript)}“</div>` : ''}</div></div>`);
-  const waiting = (state.outbox ?? []).filter(o => o.kind === 'LogConsumables' && o.payload.eventId === e.id && !isApplied(o))
+      ${l.transcript ? `<div class="muted small">„${esc(l.transcript)}“</div>` : ''}</div>
+      ${l.clientRequestId ? `<div class="status">${delButton(l.clientRequestId)}</div>` : ''}</div>`);
+  const waiting = (state.outbox ?? []).filter(o => o.kind === 'LogConsumables' && o.payload.eventId === e.id && !isApplied(o) && !o.withdrawn)
     .map(o => `<div class="li stack"><div><div class="muted">${esc(new Date(o.created).toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))} · ${esc(o.uploaded ? t('Waiting for approval') : t('Waiting to upload'))}</div>
-      <div>${esc(o.summary)}</div></div></div>`);
+      <div>${esc(o.summary)}</div></div><div class="status">${delButton(o.clientRequestId)}</div></div>`);
   const rows = [...logged, ...waiting];
   return `<h2>${esc(t('Consumables at the track'))}</h2>
     ${rows.length ? `<div class="card list">${rows.join('')}</div>` : ''}
     ${state.bundle?.proposalsEnabled ? `<button class="btn primary big" data-go="#/new/consumables/${e.id}">🎙 ${esc(t('Record consumables'))}</button>` : ''}`;
 }
+/** True while a withdrawal of this entry is on its way to the PC (or was sent). */
+function withdrawing(id) { return !!id && (state.outbox ?? []).some(x => x.kind === 'Withdraw' && x.payload?.clientRequestId === id); }
+/** Two taps: "Delete" → "Really delete?" (no browser dialog). */
+function delButton(id) { return `<button class="btn small ghost" data-del="${esc(id)}">${esc(t('Delete'))}</button>`; }
 function isApplied(o) { return (state.bundle?.proposals ?? []).some(p => p.clientRequestId === o.clientRequestId && p.status !== 'Pending'); }
 
 function renderEvent(id) {
@@ -177,17 +216,24 @@ function renderTravel() {
 function renderMoney() {
   const s = S();
   if (!s) return '';
-  const m = s.summary;
-  const pay = m.openPayables.map(p => `<div class="li"><div><div>${esc(p.label)}</div><div class="muted">${esc(p.supplier ?? '')}${p.dueDate ? ' · ' + esc(t('due {0}', dateOnly(p.dueDate))) : ''}</div></div>
-    <div class="right ${p.overdue ? 'bad' : ''}">${aed(p.outstandingAed)}</div></div>`).join('');
-  const ev = m.eventFinancials.map(f => ({ f, e: eventById(f.eventId) })).filter(x => x.e && (x.f.actualAed || x.f.committedAed || x.f.budgetAed))
+  const m = money();
+  const seasonName = id => S()?.seasons?.find(x => x.id === id)?.name;
+  const pay = m.payables.map(p => `<div class="li stack"><div class="row2"><div><div>${esc(p.label)}</div>
+      <div class="muted">${esc(p.supplier ?? '')}${p.seasonId && seasonName(p.seasonId) ? ' · ' + esc(t('Season {0}', seasonName(p.seasonId))) : ''}${p.dueDate ? ' · ' + esc(t('due {0}', dateOnly(p.dueDate))) : ''}${p.isAdvance ? ' · ' + esc(t('advance / pro forma')) : ''}</div></div>
+      <div class="right ${p.overdue ? 'bad' : ''}">${aed(p.outstandingAed)}</div></div>
+      ${p.grossAed != null ? `<div class="muted small">${esc(t('Invoice {0} − paid {1} − credit notes {2} = open {3}', aed(p.grossAed), aed(p.paidAed), aed(p.creditedAed), aed(p.outstandingAed)))}</div>` : ''}</div>`).join('');
+  const ev = s.summary.eventFinancials.map(f => ({ f, e: eventById(f.eventId) })).filter(x => x.e && (x.f.actualAed || x.f.committedAed || x.f.budgetAed))
     .map(({ f, e }) => `<div class="li" data-go="#/event/${e.id}"><div>${esc(eventTitle(e))}</div><div class="right">${aed(f.expectedFinalAed)}<div class="muted">${esc(t('Budget'))} ${f.budgetAed ? aed(f.budgetAed) : '–'}</div></div></div>`).join('');
-  return `<div class="kpis">
-      <div class="kpi"><div class="label">${esc(t('Season costs'))}</div><div class="value">${aed(m.currentSeasonCostsAed)}</div><div class="muted">${esc(t('Budget'))} ${aed(m.currentSeasonBudgetAed)}</div></div>
-      <div class="kpi"><div class="label">${esc(t('Committed'))}</div><div class="value">${aed(m.committedAed)}</div></div>
-      <div class="kpi"><div class="label">${esc(t('Outstanding'))}</div><div class="value">${aed(m.outstandingAed)}</div></div>
-      <div class="kpi"><div class="label">${esc(t('Overdue'))}</div><div class="value ${m.overdueAed > 0 ? 'bad' : ''}">${aed(m.overdueAed)}</div></div></div>
-    ${pay ? `<h2>${esc(t('Open payables'))}</h2><div class="card list">${pay}</div>` : ''}
+  return `${scopeSelect()}
+    <div class="kpis">
+      <div class="kpi"><div class="label">${esc(t('Costs'))}</div><div class="value">${aed(m.costs)}</div><div class="muted">${esc(t('Budget'))} ${aed(m.budget)}</div></div>
+      <div class="kpi"><div class="label">${esc(t('Committed'))}</div><div class="value">${aed(m.committed)}</div></div>
+      ${m.invoiced != null ? `<div class="kpi"><div class="label">${esc(t('Invoiced'))}</div><div class="value">${aed(m.invoiced)}</div></div>
+      <div class="kpi"><div class="label">${esc(t('Paid'))}</div><div class="value">${aed(m.paid)}</div></div>` : ''}
+      <div class="kpi"><div class="label">${esc(t('Outstanding'))}</div><div class="value">${aed(m.outstanding)}</div></div>
+      <div class="kpi"><div class="label">${esc(t('Overdue'))}</div><div class="value ${m.overdue > 0 ? 'bad' : ''}">${aed(m.overdue)}</div></div></div>
+    <p class="muted small">${esc(t('Same figures as the desktop dashboard with the same season selected. Calculated on the PC.'))}</p>
+    ${pay ? `<h2>${esc(t('Open payables'))}</h2><div class="card list">${pay}</div>` : `<div class="card muted">${esc(t('No open invoices in this selection.'))}</div>`}
     ${ev ? `<h2>${esc(t('Event financials'))}</h2><div class="card list">${ev}</div>` : ''}`;
 }
 
@@ -196,14 +242,24 @@ async function renderProposals() {
   const receipts = (await store.get('receipts')) ?? {};
   const fromPc = new Map((state.bundle?.proposals ?? []).map(p => [p.clientRequestId, p]));
   const statusText = { Pending: 'Waiting for approval', Applied: 'Applied', Rejected: 'Rejected', Expired: 'Expired', Failed: 'Failed' };
-  const rows = [...outbox].reverse().map(o => {
+  const withdrawals = new Map(outbox.filter(o => o.kind === 'Withdraw').map(o => [o.payload?.clientRequestId, o]));
+  const withdrawText = { Withdrawn: 'Withdrawn', Deleted: 'Deleted', Refused: 'Cannot be deleted here', NotFound: 'Withdrawn', Rejected: 'Withdrawn' };
+  const rows = [...outbox].reverse().filter(o => o.kind !== 'Withdraw').map(o => {
     const pc = fromPc.get(o.clientRequestId), r = receipts[o.clientRequestId];
+    const w = withdrawals.get(o.clientRequestId), wr = w ? receipts[w.clientRequestId] : null;
     let st = !o.uploaded ? t('Waiting to upload') : pc ? t(statusText[pc.status] ?? pc.status) : r ? (r.result.changeRequestId ? t('Waiting for approval') : t('Refused')) : t('In OneDrive – waiting for the PC');
-    const cls = pc?.status === 'Applied' ? 'ok' : pc?.status === 'Rejected' || (r && !r.result.changeRequestId) ? 'bad' : 'muted';
-    const note = pc?.note || (r && !r.result.changeRequestId ? r.result.message : '');
+    let cls = pc?.status === 'Applied' ? 'ok' : pc?.status === 'Rejected' || (r && !r.result.changeRequestId) ? 'bad' : 'muted';
+    let note = pc?.note || (r && !r.result.changeRequestId ? r.result.message : '');
+    if (w) {
+      st = wr ? t(withdrawText[wr.result.status] ?? wr.result.status) : t('Being deleted – with the next sync');
+      cls = wr?.result.status === 'Refused' ? 'bad' : 'muted';
+      note = wr?.result.status === 'Refused' ? t('Already applied on the PC. Expenses, travel and payments are corrected on the PC.') : '';
+    }
+    // Deletable: not yet sent, waiting on the PC, or an applied consumables note. Applied money/travel records are corrected on the PC.
+    const canDelete = !w && (!o.uploaded || !pc || pc.status === 'Pending' || (pc.status === 'Applied' && o.kind === 'LogConsumables'));
     return `<div class="li stack"><div><div>${esc(o.summary)}</div><div class="muted">${esc(new Date(o.created).toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div>
       ${note ? `<div class="muted">${esc(note)}</div>` : ''}</div>
-      <div class="status"><span class="${cls}">${esc(st)}</span>${o.uploaded ? '' : `<button class="btn small ghost" data-del="${esc(o.clientRequestId)}">${esc(t('Delete'))}</button>`}</div></div>`;
+      <div class="status"><span class="${cls}">${esc(st)}</span>${canDelete ? delButton(o.clientRequestId) : ''}</div></div>`;
   }).join('');
   return `${state.bundle && !state.bundle.proposalsEnabled ? `<div class="banner warn">${esc(t('Proposals are switched off on the PC (Settings → Companion app).'))}</div>` : ''}
     <p class="muted">${esc(t('Changes are only proposals: nothing is changed until you approve them on the PC.'))}</p>
@@ -362,7 +418,11 @@ async function renderSettings() {
     <div class="li"><span class="muted">${esc(t('Microsoft account'))}</span><span class="right">${esc(acc ?? '–')}</span></div>
     <div class="li"><span class="muted">${esc(t('OneDrive folder'))}</span><span class="right">${esc(state.cfg.folder)}</span></div>
     <div class="li"><span class="muted">${esc(t('Language'))}</span><span class="right"><select id="lang">${opt('de', 'Deutsch', getLang())}${opt('en', 'English', getLang())}</select></span></div>
+    <div class="li"><span class="muted">${esc(t('Data from PC'))}</span><span class="right">${esc(stamp(state.bundle?.publishedUtc))}</span></div>
+    <div class="li"><span class="muted">${esc(t('Last successful transfer'))}</span><span class="right">${esc(stamp(state.lastTransfer))}</span></div>
     <div class="li"><span class="muted">Version</span><span class="right">${APP_VERSION}</span></div></div>
+    <button class="btn" id="fullsync">⟳ ${esc(t('Force full sync'))}</button>
+    <p class="muted small">${esc(t('Deletes the copy on this iPhone and downloads all data from OneDrive again. Proposals not yet sent are kept.'))}</p>
     <button class="btn" id="signin2">${esc(t('Sign in with Microsoft'))}</button> <button class="btn ghost" id="signout">${esc(t('Sign out'))}</button>
     <p><button class="btn danger" id="unpair">${esc(t('Unpair and delete all data on this iPhone'))}</button></p>
     <p class="muted small">${esc(t('Unofficial private team software – not a Ferrari product.'))}</p>`;
@@ -370,6 +430,7 @@ async function renderSettings() {
 
 function bindSettings() {
   $('#lang').addEventListener('change', e => { setLang(e.target.value); route(); });
+  $('#fullsync').addEventListener('click', () => doSync(true, true));
   $('#signin2').addEventListener('click', () => auth.signIn(state.cfg.clientId, true));
   $('#signout').addEventListener('click', async () => { await auth.signOut(); state.needsSignIn = true; route(); });
   $('#unpair').addEventListener('click', async () => { if (confirm(t('Delete all MM Racing data on this iPhone? Proposals not yet sent are lost.'))) { await store.clear(); location.hash = ''; location.reload(); } });
@@ -444,7 +505,15 @@ async function route() {
   bindCommon();
   if (r === 'new') { if (a === 'consumables') bindConsumables(); else bindNew(a); }
   if (r === 'settings') bindSettings();
-  view().querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', async () => { await sync.removeQueued(el.dataset.del); route(); }));
+  bindScope();
+  view().querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', async () => {
+    if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = t('Really delete?'); el.classList.add('danger'); return; }
+    const how = await sync.withdraw(el.dataset.del);
+    state.outbox = (await store.get('outbox')) ?? [];
+    state.message = { text: how === 'removed' ? t('Deleted.') : t('Will be deleted on the PC with the next sync.'), kind: 'ok' };
+    route();
+    if (how !== 'removed' && navigator.onLine) doSync(false);
+  }));
 }
 
 async function driveHint(e) {
@@ -457,15 +526,18 @@ async function driveHint(e) {
   return e.message;
 }
 
-async function doSync(manual) {
+async function doSync(manual, force = false) {
   if (state.syncing || !navigator.onLine) { if (manual && !navigator.onLine) route(); return; }
   state.syncing = true; route();
   try {
-    const r = await sync.run();
+    if (force) { await sync.forgetCopy(); state.bundle = null; state.lastTransfer = null; }
+    const r = await sync.run(force);
     state.bundle = await store.get('bundle');
     state.lastSync = await store.get('lastSync');
+    state.lastTransfer = await store.get('lastTransfer');
     state.needsSignIn = false;
     if (!r.snapshot && !state.bundle) state.message = { text: t('No data for this iPhone in the OneDrive of {0} yet. The PC must be connected to the same Microsoft account and have synchronised once.', (await auth.account()) ?? '–'), kind: 'bad' };
+    else if (force) state.message = { text: r.snapshot ? t('Full sync done: all data replaced with the PC data from {0}.', stamp(state.bundle?.publishedUtc)) : t('Full sync: no data for this iPhone in OneDrive yet.'), kind: r.snapshot ? 'ok' : 'bad' };
     else if (manual) state.message = { text: t('Synchronised: {0} sent, {1} receipts.', r.uploaded, r.receipts), kind: 'ok' };
   } catch (e) {
     if (e instanceof auth.SignInRequired) state.needsSignIn = true;
@@ -482,6 +554,7 @@ async function start() {
   document.body.classList.remove('bare');
   state.bundle = await store.get('bundle');
   state.lastSync = await store.get('lastSync');
+  state.lastTransfer = (await store.get('lastTransfer')) ?? state.lastSync;
   try { await auth.handleRedirect(state.cfg.clientId); } catch (e) { state.message = { text: e.message, kind: 'bad' }; }
   state.needsSignIn = !(await store.get('auth'));
   if (state.needsSignIn && !state.bundle) {

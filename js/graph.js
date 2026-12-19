@@ -7,7 +7,7 @@ export class Drive {
   async req(method, url, body, type) {
     const headers = { Authorization: 'Bearer ' + await this.token() };
     if (type) headers['Content-Type'] = type;
-    const res = await fetch(url, { method, headers, body });
+    const res = await fetch(url, { method, headers, body, cache: 'no-store' });
     if (res.status === 404) return null;
     if (!res.ok) throw await driveError(res);
     return res;
@@ -31,7 +31,7 @@ export class Drive {
     const meta = await res.json();
     const link = meta['@microsoft.graph.downloadUrl'] || meta['@content.downloadUrl'];
     // Pre-authenticated, short-lived link (no Authorization header, so no CORS preflight). Fallback: /content with the token.
-    const dl = link ? await fetch(link) : await this.req('GET', `${GRAPH}/items/${encodeURIComponent(meta.id)}/content`);
+    const dl = link ? await fetch(link, { cache: 'no-store' }) : await this.req('GET', `${GRAPH}/items/${encodeURIComponent(meta.id)}/content`);
     if (!dl) return null;
     if (!dl.ok) throw await driveError(dl);
     return dl.text();

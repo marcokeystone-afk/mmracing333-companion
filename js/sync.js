@@ -14,12 +14,36 @@ export async function queueProposal(kind, payload, summary, rationale, attachmen
   return id;
 }
 
+/**
+ * Take back one of this iPhone's own entries.
+ * Not yet sent: removed from the phone. Already sent: a withdrawal goes to the PC with the next sync
+ * (pending proposals are rejected there, an applied consumables note is deleted). Until then the entry shows as "being deleted".
+ */
+export async function withdraw(id) {
+  const outbox = (await store.get('outbox')) ?? [];
+  const o = outbox.find(x => x.clientRequestId === id);
+  if (o && !o.uploaded) { await store.set('outbox', outbox.filter(x => x !== o)); return 'removed'; }
+  if (outbox.some(x => x.kind === 'Withdraw' && x.payload?.clientRequestId === id)) return 'queued';
+  if (o) o.withdrawn = new Date().toISOString();
+  await store.set('outbox', outbox);
+  await queueProposal('Withdraw', { clientRequestId: id }, '', null);
+  return 'queued';
+}
+
 export async function removeQueued(id) {
   const outbox = ((await store.get('outbox')) ?? []).filter(o => o.clientRequestId !== id || o.uploaded);
   await store.set('outbox', outbox);
 }
 
-export async function run() {
+/** Force full sync: forget the phone's copy (data, receipts, timestamps) and download everything again. Proposals not yet sent are kept. */
+export async function forgetCopy() {
+  await store.del('bundle');
+  await store.del('receipts');
+  await store.del('lastSync');
+  await store.del('lastTransfer');
+}
+
+export async function run(force = false) {
   const cfg = await config();
   if (!cfg) throw new Error('not paired');
   const key = b64urlToBytes(cfg.key);
@@ -50,13 +74,19 @@ export async function run() {
   }
   await store.set('receipts', receipts);
 
-  // 3. Latest data
+  // 3. Latest data. The phone never merges: every newer snapshot replaces the whole copy; an older one is never applied.
   const text = await drive.readText(`${base}/snapshot.json`);
   if (text) {
     const bundle = JSON.parse(await open(text, key, 'snapshot'));
     if (bundle.deviceId !== cfg.deviceId) throw new Error('snapshot belongs to another device');
-    await store.set('bundle', bundle);
-    result.snapshot = true;
+    const current = force ? null : await store.get('bundle');
+    if (current?.publishedUtc && bundle.publishedUtc && Date.parse(bundle.publishedUtc) < Date.parse(current.publishedUtc)) {
+      result.stale = true;
+    } else {
+      await store.set('bundle', bundle);
+      await store.set('lastTransfer', new Date().toISOString());
+      result.snapshot = true;
+    }
   }
   await store.set('lastSync', new Date().toISOString());
   return result;
