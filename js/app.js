@@ -93,6 +93,7 @@ function banner() {
   let html = '';
   if (state.needsSignIn) html += `<div class="banner warn">${esc(t('Sign in to Microsoft again to synchronise. Your data stays available.'))}<button class="btn small" id="signin">${esc(t('Sign in with Microsoft'))}</button></div>`;
   else if (!navigator.onLine) html += `<div class="banner">${esc(t('Offline – showing the copy from {0}.', last))}</div>`;
+  if (state.updateTo) html += `<div class="banner warn">${esc(t('Version {0} is available (installed: {1}).', state.updateTo, APP_VERSION))}<button class="btn small" id="updatebtn">${esc(t('Install update'))}</button></div>`;
   if (state.message) html += `<div class="banner ${state.message.kind}">${esc(state.message.text)}</div>`;
   const pub = state.bundle?.publishedUtc;
   if (pub && Date.now() - Date.parse(pub) > 24 * 3600e3) html += `<div class="banner warn">${esc(t('The data is from {0}. The PC has not published newer data since (the MM Racing app must be open on the PC).', stamp(pub)))}</div>`;
@@ -257,9 +258,12 @@ async function renderProposals() {
     }
     // Deletable: not yet sent, waiting on the PC, or an applied consumables note. Applied money/travel records are corrected on the PC.
     const canDelete = !w && (!o.uploaded || !pc || pc.status === 'Pending' || (pc.status === 'Applied' && o.kind === 'LogConsumables'));
+    // Finished without effect (rejected, expired, failed, refused, withdrawn): only removed from this list; the PC keeps its record.
+    const finished = (pc && ['Rejected', 'Expired', 'Failed'].includes(pc.status)) || (r && !r.result.changeRequestId) || (wr && wr.result.status !== 'Refused');
+    const hideBtn = finished ? `<button class="btn small ghost" data-hide="${esc(o.clientRequestId)}">${esc(t('Remove from list'))}</button>` : '';
     return `<div class="li stack"><div><div>${esc(o.summary)}</div><div class="muted">${esc(new Date(o.created).toLocaleString(locale(), { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }))}</div>
       ${note ? `<div class="muted">${esc(note)}</div>` : ''}</div>
-      <div class="status"><span class="${cls}">${esc(st)}</span>${canDelete ? delButton(o.clientRequestId) : ''}</div></div>`;
+      <div class="status"><span class="${cls}">${esc(st)}</span>${finished ? hideBtn : canDelete ? delButton(o.clientRequestId) : ''}</div></div>`;
   }).join('');
   return `${state.bundle && !state.bundle.proposalsEnabled ? `<div class="banner warn">${esc(t('Proposals are switched off on the PC (Settings → Companion app).'))}</div>` : ''}
     <p class="muted">${esc(t('Changes are only proposals: nothing is changed until you approve them on the PC.'))}</p>
@@ -506,6 +510,12 @@ async function route() {
   if (r === 'new') { if (a === 'consumables') bindConsumables(); else bindNew(a); }
   if (r === 'settings') bindSettings();
   bindScope();
+  document.getElementById('updatebtn')?.addEventListener('click', installUpdate);
+  view().querySelectorAll('[data-hide]').forEach(el => el.addEventListener('click', async () => {
+    await sync.removeLocal(el.dataset.hide);
+    state.outbox = (await store.get('outbox')) ?? [];
+    route();
+  }));
   view().querySelectorAll('[data-del]').forEach(el => el.addEventListener('click', async () => {
     if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = t('Really delete?'); el.classList.add('danger'); return; }
     const how = await sync.withdraw(el.dataset.del);
@@ -569,13 +579,40 @@ async function start() {
   if (!state.needsSignIn) doSync(false);
 }
 
+/** Compares this app with the published version (version.json, never cached). */
+async function checkForUpdate() {
+  if (!navigator.onLine) return;
+  try {
+    const v = await (await fetch('./version.json', { cache: 'no-store' })).json();
+    if (v?.version && v.version !== APP_VERSION) { state.updateTo = v.version; if (state.cfg) route(); }
+  } catch { /* offline or not published yet */ }
+}
+
+/** Throws away the cached app files and loads the published version. Data (IndexedDB) and pairing stay. */
+async function installUpdate() {
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    await reg?.update();
+    for (const k of await caches.keys()) await caches.delete(k);
+  } catch { /* reload anyway */ }
+  location.replace(location.pathname + '?v=' + encodeURIComponent(state.updateTo ?? Date.now()) + location.hash);
+}
+
 async function boot() {
   window.addEventListener('hashchange', () => { if (state.cfg) route(); });
   window.addEventListener('online', () => state.cfg && doSync(false));
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkForUpdate();
     if (document.visibilityState === 'visible' && state.cfg && !state.needsSignIn && (!state.lastSync || Date.now() - Date.parse(state.lastSync) > 5 * 60000)) doSync(false);
   });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+    // A new version took over: load it once.
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  }
+  checkForUpdate();
   // Pairing link from the QR code: the key is in the fragment, which never leaves the phone.
   const p = location.hash.includes('pair=') ? parsePairing(location.hash) : null;
   if (p) {

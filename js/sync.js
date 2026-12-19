@@ -30,6 +30,12 @@ export async function withdraw(id) {
   return 'queued';
 }
 
+/** Removes a finished entry (and its withdrawal) from this iPhone's list only. */
+export async function removeLocal(id) {
+  const outbox = ((await store.get('outbox')) ?? []).filter(o => o.clientRequestId !== id && !(o.kind === 'Withdraw' && o.payload?.clientRequestId === id));
+  await store.set('outbox', outbox);
+}
+
 export async function removeQueued(id) {
   const outbox = ((await store.get('outbox')) ?? []).filter(o => o.clientRequestId !== id || o.uploaded);
   await store.set('outbox', outbox);
