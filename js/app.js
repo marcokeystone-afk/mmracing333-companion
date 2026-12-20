@@ -4,13 +4,13 @@ import * as auth from './auth.js';
 import * as sync from './sync.js';
 import * as cons from './consumables.js';
 import * as desk from './desk.js';
-import { trackOf, layoutPicture, guideSection } from './tracks.js';
+import { trackOf, layoutPicture, guideSection, ownVideosSection } from './tracks.js';
 import { Drive } from './graph.js';
 import { b64urlToBytes, open as openSealed, inviteKey, normalizeInviteCode } from './crypto.js';
 import { t, en, locale, getLang, setLang } from './i18n.js';
 import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName, pct } from './ui.js';
 
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.4.4';
 /** Defaults of the desktop app (AppSettings): used for pairing with an invitation code, before the device knows the PC's settings. */
 const DEFAULT_CLIENT_ID = '17ea7655-70dd-485e-88c7-8559d5b5f6d5';
 const DEFAULT_FOLDER = 'MM Racing 333 Companion';
@@ -271,7 +271,7 @@ function renderEvent(id) {
     ${travel.length ? `<h2>${esc(t('Travel'))}</h2><div class="card list">${travel.map(travelRow).join('')}</div>` : ''}
     ${[e.technicalSupport, e.driverCoaching, e.transportation, e.tyresAndConsumables].some(Boolean) ? `<h2>${esc(t('Vehicle'))}</h2><div class="card list">${row(t('Technical support'), e.technicalSupport)}${row(t('Driver coaching'), e.driverCoaching)}${row(t('Transportation'), e.transportation)}${row(t('Tyres & consumables'), e.tyresAndConsumables)}</div>` : ''}
     <button class="btn" data-go="#/new/invoice/${e.id}">📄 ${esc(t('Upload invoice'))}</button> <button class="btn" data-go="#/new/expense/${e.id}">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel/${e.id}">+ ${esc(t('Record travel'))}</button>
-    ${c ? guideSection(trackOf(state.bundle, c.id), c.name) : ''}`;
+    ${c ? guideSection(trackOf(state.bundle, c.id), c.name) + ownVideosSection(trackOf(state.bundle, c.id), e.id) : ''}`;
 }
 
 function travelRow(x) {

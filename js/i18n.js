@@ -6,7 +6,7 @@ const de = {
   'Ferrari Owners Club (FOC) – Trackdays': 'Ferrari Owners Club (FOC) – Trackdays', 'Source / permission: {0}': 'Quelle / Erlaubnis: {0}',
   'Track guide': 'Streckenführer', 'Track length': 'Streckenlänge', 'Corners': 'Kurven', 'Direction': 'Fahrtrichtung', 'Longest straight': 'Längste Gerade',
   'clockwise': 'im Uhrzeigersinn', 'anticlockwise': 'gegen den Uhrzeigersinn', 'left': 'links', 'right': 'rechts',
-  'Corner by corner': 'Kurve für Kurve', 'Onboard videos': 'Onboard-Videos', 'Pro reference lap': 'Profi-Referenzrunde', 'Ferrari stream': 'Ferrari-Stream',
+  'Corner by corner': 'Kurve für Kurve', 'My onboard videos': 'Eigene Onboard-Videos', 'This event': 'Dieses Event', 'Reference lap': 'Referenzrunde', 'Best lap': 'Beste Runde', 'VBOX data in folder': 'VBOX-Daten im Ordner', 'Only on the PC': 'nur am PC', 'Opens in OneDrive (signed in with the same Microsoft account). Large videos play best on Wi-Fi.': 'Öffnet in OneDrive (angemeldet mit demselben Microsoft-Konto). Große Videos am besten im WLAN abspielen.', 'Onboard videos': 'Onboard-Videos', 'Pro reference lap': 'Profi-Referenzrunde', 'Ferrari stream': 'Ferrari-Stream',
   'Event video': 'Event-Video', 'Other car': 'Anderes Fahrzeug', 'Layout {0}': 'Variante {0}', 'Sources': 'Quellen',
   'Search more onboards on YouTube': 'Weitere Onboards auf YouTube suchen', 'No track guide for this circuit yet.': 'Für diese Strecke gibt es noch keinen Streckenführer.',
   'Video links and data checked on {0}.': 'Videolinks und Daten geprüft am {0}.',

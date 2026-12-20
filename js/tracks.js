@@ -52,3 +52,27 @@ export function guideSection(track, circuitName) {
     ${sources ? `<p class="muted small">${esc(t('Sources'))}: ${sources}</p>` : ''}
     ${track.guideChecked ? `<p class="muted small">${esc(t('Video links and data checked on {0}.', track.guideChecked))}</p>` : ''}`;
 }
+
+const ownSize = b => (b >= 1e9 ? `${(b / 1e9).toLocaleString(getLang() === 'de' ? 'de-DE' : 'en-GB', { maximumFractionDigits: 1 })} GB` : `${Math.round(b / 1e6)} MB`);
+const ownDate = d => (d ? d.split('-').reverse().join('.') : null);
+
+/**
+ * The owner's own onboard videos of the circuit (1.4.4): videos of this event first. The files stay on the PC / in OneDrive;
+ * the bundle only carries the OneDrive web link, which opens after signing in with the same Microsoft account.
+ */
+export function ownVideosSection(track, eventId) {
+  const list = (track?.ownVideos ?? []).map(v => ({ ...v, here: (v.eventIds ?? []).includes(eventId) }))
+    .sort((a, b) => (b.here - a.here) || ((a.kind === 'reference' ? 0 : a.kind === 'best' ? 1 : 2) - (b.kind === 'reference' ? 0 : b.kind === 'best' ? 1 : 2)) || String(b.date ?? '').localeCompare(String(a.date ?? '')));
+  if (!list.length) return '';
+  const item = v => {
+    const url = safeUrl(v.url);
+    const badges = (v.here ? `<span class="badge next">${esc(t('This event'))}</span> ` : '')
+      + (v.kind === 'reference' ? `<span class="badge pro">${esc(t('Reference lap'))}</span> ` : v.kind === 'best' ? `<span class="badge">${esc(t('Best lap'))}</span> ` : '');
+    const meta = [ownDate(v.date), v.folder, ownSize(v.sizeBytes ?? 0), v.hasTelemetry ? t('VBOX data in folder') : null, url ? null : t('Only on the PC')].filter(Boolean).join(' · ');
+    const body = `<div>${badges}<span>${esc(v.title)}</span><div class="muted small">${esc(meta)}</div></div>`;
+    return url ? `<a class="li video" href="${esc(url)}" target="_blank" rel="noopener">${body}<span class="right play">▶</span></a>` : `<div class="li video">${body}</div>`;
+  };
+  return `<h2>${esc(t('My onboard videos'))}</h2>
+    <div class="card list">${list.map(item).join('')}</div>
+    <p class="muted small">${esc(t('Opens in OneDrive (signed in with the same Microsoft account). Large videos play best on Wi-Fi.'))}</p>`;
+}
