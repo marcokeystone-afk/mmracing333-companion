@@ -10,7 +10,7 @@ import { b64urlToBytes, open as openSealed, inviteKey, normalizeInviteCode } fro
 import { t, en, locale, getLang, setLang } from './i18n.js';
 import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName, pct } from './ui.js';
 
-const APP_VERSION = '1.4.4';
+const APP_VERSION = '1.4.5';
 /** Defaults of the desktop app (AppSettings): used for pairing with an invitation code, before the device knows the PC's settings. */
 const DEFAULT_CLIENT_ID = '17ea7655-70dd-485e-88c7-8559d5b5f6d5';
 const DEFAULT_FOLDER = 'MM Racing 333 Companion';
@@ -265,13 +265,14 @@ function renderEvent(id) {
       <div class="muted">${esc(dates(e))} · ${esc(en(e.status))} ${esc(countdown(e))}</div>
       <div class="${e.dateVerified ? 'ok' : 'warnline'}">${e.dateVerified ? '✓ ' + esc(t('Date verified')) : '⚠ ' + esc(t('Date not yet verified'))}</div></div>
     ${c ? `<h2>${esc(t('Circuit'))}</h2>${trackOf(state.bundle, c.id)?.layoutImage ? `<div class="card">${layoutPicture(trackOf(state.bundle, c.id), c.name)}${trackOf(state.bundle, c.id).layoutSource ? `<div class="muted small">${esc(t('Source / permission: {0}', trackOf(state.bundle, c.id).layoutSource))}</div>` : ''}</div>` : ''}<div class="card list">${row(t('Circuit'), c.name)}${row('', [c.city, c.country].filter(Boolean).join(', '))}${row(t('Time zone'), c.timeZoneId)}${row(t('Track length'), c.lapLengthKm ? c.lapLengthKm + ' km' : '')}</div>` : ''}
+    ${c ? ownVideosSection(trackOf(state.bundle, c.id), e.id) : ''}
     ${sched.length ? `<h2>${esc(t('Schedule'))}</h2><div class="card list">${sched.map(scheduleRow).join('')}</div>` : ''}
     ${consumablesSection(e)}
     ${money ? `<h2>${esc(t('Money'))}</h2><div class="card list">${money.expectedMaxAed ? row(t('Expected'), rangeShort(money.expectedMinAed, money.expectedMaxAed)) : row(t('Budget'), money.budgetAed ? aed(money.budgetAed) : '–')}${row(t('Actual'), aed(money.actualAed))}${row(t('Committed'), aed(money.committedAed))}${row(t('Outstanding'), aed(money.outstandingAed))}${row(t('Expected final'), aed(money.expectedFinalAed))}</div>` : ''}
     ${travel.length ? `<h2>${esc(t('Travel'))}</h2><div class="card list">${travel.map(travelRow).join('')}</div>` : ''}
     ${[e.technicalSupport, e.driverCoaching, e.transportation, e.tyresAndConsumables].some(Boolean) ? `<h2>${esc(t('Vehicle'))}</h2><div class="card list">${row(t('Technical support'), e.technicalSupport)}${row(t('Driver coaching'), e.driverCoaching)}${row(t('Transportation'), e.transportation)}${row(t('Tyres & consumables'), e.tyresAndConsumables)}</div>` : ''}
     <button class="btn" data-go="#/new/invoice/${e.id}">📄 ${esc(t('Upload invoice'))}</button> <button class="btn" data-go="#/new/expense/${e.id}">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel/${e.id}">+ ${esc(t('Record travel'))}</button>
-    ${c ? guideSection(trackOf(state.bundle, c.id), c.name) + ownVideosSection(trackOf(state.bundle, c.id), e.id) : ''}`;
+    ${c ? guideSection(trackOf(state.bundle, c.id), c.name) : ''}`;
 }
 
 function travelRow(x) {
