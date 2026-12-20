@@ -3,6 +3,7 @@ import * as store from './store.js';
 import * as auth from './auth.js';
 import * as sync from './sync.js';
 import * as cons from './consumables.js';
+import * as sw from './stopwatch.js';
 import * as desk from './desk.js';
 import { trackOf, layoutPicture, guideSection, ownVideosSection } from './tracks.js';
 import { Drive } from './graph.js';
@@ -10,7 +11,7 @@ import { b64urlToBytes, open as openSealed, inviteKey, normalizeInviteCode } fro
 import { t, en, locale, getLang, setLang } from './i18n.js';
 import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName, pct } from './ui.js';
 
-const APP_VERSION = '1.4.6';
+const APP_VERSION = '1.5.0';
 /** Defaults of the desktop app (AppSettings): used for pairing with an invitation code, before the device knows the PC's settings. */
 const DEFAULT_CLIENT_ID = '17ea7655-70dd-485e-88c7-8559d5b5f6d5';
 const DEFAULT_FOLDER = 'MM Racing 333 Companion';
@@ -82,7 +83,7 @@ function upcomingEvents() {
 function setTabs() {
   let r = (location.hash.slice(2) || '').split('/')[0];
   if (r === 'doc') r = 'invoices';
-  if (r === 'event') r = 'calendar';
+  if (r === 'event' || r === 'drive') r = 'calendar';
   document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('active', a.dataset.r === r));
   document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
 }
@@ -96,6 +97,10 @@ function banner() {
   else if (!navigator.onLine) html += `<div class="banner">${esc(t('Offline – showing the copy from {0}.', last))}</div>`;
   if (state.updateTo) html += `<div class="banner warn">${esc(t('Version {0} is available (installed: {1}).', state.updateTo, APP_VERSION))}<button class="btn small" id="updatebtn">${esc(t('Install update'))}</button></div>`;
   if (state.message) html += `<div class="banner ${state.message.kind}">${esc(state.message.text)}</div>`;
+  const run = sw.running();
+  if (run && !location.hash.startsWith('#/drive')) html += `<div class="banner swrun" data-go="#/drive/${run.eventId}">⏱ <b data-swclock>${sw.clock(sw.elapsed(run))}</b> ${esc(t('Driving time running – tap to stop'))}</div>`;
+  const unsent = sw.pending();
+  if (!run && unsent.length && !location.hash.startsWith('#/drive')) html += `<div class="banner warn" data-go="#/drive/${unsent[0].eventId}">⏱ ${esc(t('{0} stint(s) not yet sent to the PC – tap to send', unsent.length))}</div>`;
   const pub = state.bundle?.publishedUtc;
   if (pub && Date.now() - Date.parse(pub) > 24 * 3600e3) html += `<div class="banner warn">${esc(t('The data is from {0}. The PC has not published newer data since (the MM Racing app must be open on the PC).', stamp(pub)))}</div>`;
   html += `<div class="syncline"><span>${esc(t('Data from PC {0}', stamp(pub)))}<br>${esc(t('Last successful transfer {0}', last))}</span><button class="btn small ghost" id="syncbtn" ${state.syncing ? 'disabled' : ''}>${esc(state.syncing ? t('Synchronising…') : t('Synchronise'))}</button></div>`;
@@ -167,7 +172,8 @@ function renderOverview() {
   const kpi = (label, value, sub, cls = '') => `<div class="kpi"><div class="label">${esc(label)}</div><div class="value ${cls}">${value}</div>${sub ? `<div class="muted">${sub}</div>` : ''}</div>`;
   return `${heroCard()}
     ${s.demo ? `<div class="banner warn">${esc(t('Demo data'))}</div>` : ''}
-    ${active ? `<button class="btn primary big" data-go="#/new/consumables/${active.id}">🎙 ${esc(t('Record consumables'))}<span class="sub">${esc(eventTitle(active))}</span></button>` : ''}
+    ${active ? `<div class="twin"><button class="btn primary big" data-go="#/drive/${active.id}">⏱ ${esc(t('Driving time'))}<span class="sub">${esc(t('Stopwatch pit exit → pit entry'))}</span></button>
+      <button class="btn primary big" data-go="#/new/consumables/${active.id}">🎙 ${esc(t('Record consumables'))}<span class="sub">${esc(eventTitle(active))}</span></button></div>` : ''}
     <div class="cols overview"><div>
     <h2>${esc(t('Next event'))}</h2>
     ${next ? eventCard(next) : `<div class="card muted">${esc(t('No upcoming event'))}</div>`}
@@ -251,6 +257,130 @@ function consumablesSection(e) {
     ${rows.length ? `<div class="card list">${rows.join('')}</div>` : ''}
     ${state.bundle?.proposalsEnabled ? `<button class="btn primary big" data-go="#/new/consumables/${e.id}">🎙 ${esc(t('Record consumables'))}</button>` : ''}`;
 }
+// ───────────── Driving time (stopwatch, 1.5) ─────────────
+
+const drivingOf = id => (state.bundle?.driving ?? []).find(d => d.eventId === id);
+const hours = s => s ? sw.hm(s) : '–';
+
+/** Timetable vs. driven time and the cost per unit, as calculated on the PC (event's approved costs). */
+function drivingFacts(e) {
+  const d = drivingOf(e.id);
+  if (!d) return '';
+  const row = (l, v, sub) => `<div class="li"><div><div class="muted">${esc(l)}</div>${sub ? `<div class="muted small">${esc(sub)}</div>` : ''}</div><span class="right">${esc(v)}</span></div>`;
+  return `<div class="card list">
+    ${row(t('Timetable (own sessions)'), d.scheduledMinutes ? hours(d.scheduledMinutes * 60) : '–', t('{0} session(s) · {1} day(s)', d.sessions ?? '–', d.trackDays ?? '–'))}
+    ${row(t('Actually driven'), d.drivenSeconds ? hours(d.drivenSeconds) : t('not recorded'), d.drivenSeconds ? t('{0} stint(s)', d.stints.length) + (d.drivenSharePercent != null ? ' · ' + t('{0} % of the timetable', Math.round(d.drivenSharePercent)) : '') : '')}
+    ${row(t('Cost per session'), aed(d.costPerSession))}
+    ${row(t('Cost per track day'), aed(d.costPerTrackDay))}
+    ${row(t('Cost per timetable hour'), aed(d.costPerScheduledHour))}
+    ${row(t('Cost per driving hour'), d.costPerDrivingHour != null ? aed(d.costPerDrivingHour) : '–', d.drivenSeconds && d.costPerDrivingHour == null && d.drivenSharePercent != null && d.drivenSharePercent < 25 ? t('Recorded driving time is under 25 % of the timetable – probably incomplete, so not calculated.') : t('approved costs of this event {0}', aed(d.costAed)))}
+  </div>`;
+}
+
+function drivingSection(e) {
+  const run = sw.running(), mine = run?.eventId === e.id, unsent = sw.pending(e.id).length;
+  const facts = drivingFacts(e);
+  if (!facts && !state.bundle?.proposalsEnabled) return '';
+  return `<h2>⏱ ${esc(t('Driving time'))}</h2>${facts}
+    ${state.bundle?.proposalsEnabled ? `<button class="btn ${mine ? 'danger' : 'primary'} big" data-go="#/drive/${e.id}">⏱ ${mine ? `<span data-swclock>${sw.clock(sw.elapsed(run))}</span> · ${esc(t('Stop'))}` : esc(t('Stopwatch'))}${unsent ? `<span class="sub">${esc(t('{0} stint(s) not yet sent', unsent))}</span>` : ''}</button>` : ''}`;
+}
+
+const LABELS = ['Session 1', 'Session 2', 'Session 3', 'Superpole', 'Qualifying', 'Race', 'Test'];
+
+function renderDrive(id) {
+  const e = eventById(+id) ?? activeEvent();
+  if (!e) return `<div class="card">${esc(t('No event selected.'))}</div>`;
+  const tz = circuit(e.circuitId)?.timeZoneId || DUBAI;
+  const run = sw.running(), mine = run?.eventId === e.id, other = run && !mine ? eventById(run.eventId) : null;
+  const list = sw.pending(e.id);
+  const label = mine ? run.label : (state.driveLabel ?? list[list.length - 1]?.label ?? 'Session 1');
+  const chips = LABELS.map(l => `<button type="button" class="chip ${l === label ? 'on' : ''}" data-label="${esc(l)}">${esc(t(l))}</button>`).join('');
+  const total = list.reduce((a, s) => a + s.seconds, 0);
+  const rows = list.map(s => `<div class="li stack"><div><div class="muted">${esc(at(s.startUtc, tz))}–${esc(at(s.endUtc, tz, false))} · ${esc(t(s.label ?? '–'))}</div>
+      <label class="inline">${esc(t('Minutes'))} <input type="number" inputmode="decimal" min="1" max="240" step="0.5" value="${Math.round(s.seconds / 30) / 2}" data-min="${esc(s.id)}"></label>
+      ${s.seconds > 2 * 3600 ? `<div class="warnline">⚠ ${esc(t('Longer than 2 hours – forgot to stop? Correct the minutes.'))}</div>` : ''}</div>
+      <div class="status"><button class="btn small ghost" data-sdel="${esc(s.id)}">${esc(t('Delete'))}</button></div></div>`).join('');
+  const waiting = (state.outbox ?? []).filter(o => o.kind === 'LogDrivingTime' && o.payload.eventId === e.id && !isApplied(o) && !o.withdrawn)
+    .map(o => `<div class="li stack"><div><div class="muted">${esc(o.uploaded ? t('Waiting for approval') : t('Waiting to upload'))}</div><div>${esc(o.summary)}</div></div><div class="status">${delButton(o.clientRequestId)}</div></div>`);
+  const d = drivingOf(e.id);
+  const onPc = (d?.stints ?? []).filter(s => !withdrawing(s.clientRequestId)).map(s => `<div class="li"><div><div>${esc(at(s.startUtc, tz))}${s.endUtc ? '–' + esc(at(s.endUtc, tz, false)) : ''}</div>
+      <div class="muted">${esc(s.source === 'VBOX' ? [t('VBOX telemetry'), s.note?.replace(/^VBOX /, '')].filter(Boolean).join(' · ') : `${t(s.label ?? '–')} · ${s.source === 'iPhone' ? t('iPhone stopwatch') : t('entered on the PC')}`)}</div></div><span class="right">${esc(hours(s.seconds))}</span></div>`);
+  return `<button class="btn ghost small" data-go="#/event/${e.id}">‹ ${esc(eventTitle(e))}</button>
+    <h2>⏱ ${esc(t('Driving time'))}</h2>
+    ${other ? `<div class="banner warn">${esc(t('The stopwatch is running for {0}.', eventTitle(other)))}</div>` : ''}
+    <div class="card center">
+      <button type="button" class="rec sw ${mine ? 'on' : ''}" id="swbtn" ${other ? 'disabled' : ''}>
+        <span class="swclock" data-swclock>${sw.clock(mine ? sw.elapsed(run) : 0)}</span>
+        <small>${esc(mine ? t('Stop – pit entry') : t('Start – pit exit'))}</small></button>
+      <div class="chips">${chips}</div>
+      ${mine ? `<button type="button" class="btn small ghost" id="swcancel">${esc(t('Started by mistake – discard'))}</button>` : ''}
+      <p class="muted small">${esc(t('Start when leaving the pit lane, stop when coming back in. The time keeps running when the iPhone is locked or the app is closed.'))}</p>
+    </div>
+    ${list.length ? `<h2>${esc(t('Not yet sent'))} <span class="muted small">· ${esc(hours(total))}</span></h2><div class="card list">${rows}</div>
+      <button class="btn primary big" id="swsend">${esc(t('Send to the PC ({0} stint(s), {1})', list.length, hours(total)))}</button>` : ''}
+    ${waiting.length ? `<h2>${esc(t('Sent'))}</h2><div class="card list">${waiting.join('')}</div>` : ''}
+    ${d ? `<h2>${esc(t('On the PC'))}</h2>${drivingFacts(e)}${onPc.length ? `<div class="card list">${onPc.join('')}</div>` : ''}` : ''}`;
+}
+
+async function queueStints(eventId, list) {
+  if (!list.length) return;
+  const e = eventById(eventId);
+  const total = list.reduce((a, s) => a + s.seconds, 0);
+  const payload = { eventId, stints: list.map(s => ({ startUtc: s.startUtc, endUtc: s.endUtc, seconds: s.seconds, label: s.label })) };
+  await sync.queueProposal('LogDrivingTime', payload, `${t('Driving time')} – ${e ? eventTitle(e) : '#' + eventId}: ${sw.hm(total)} (${t('{0} stint(s)', list.length)})`, null);
+  sw.forget(list.map(s => s.id));
+}
+
+/** Stints of events that are over are sent automatically, so nothing stays forgotten on the phone. */
+async function autoSendStints() {
+  if (!state.bundle?.proposalsEnabled || sw.running()) return;
+  const today = todayIso();
+  const byEvent = new Map();
+  for (const s of sw.pending()) byEvent.set(s.eventId, [...(byEvent.get(s.eventId) ?? []), s]);
+  for (const [id, list] of byEvent) {
+    const e = eventById(id);
+    if (e && (e.endDate ?? e.startDate ?? today) < today) await queueStints(id, list);
+  }
+}
+
+function bindDrive(id) {
+  const e = eventById(+id) ?? activeEvent();
+  if (!e) return;
+  view().querySelectorAll('[data-label]').forEach(b => b.addEventListener('click', () => {
+    state.driveLabel = b.dataset.label;
+    const r = sw.running();
+    if (r?.eventId === e.id) { r.label = b.dataset.label; try { localStorage.setItem('mmr-stopwatch', JSON.stringify(r)); } catch { /* private mode */ } }
+    route();
+  }));
+  $('#swbtn')?.addEventListener('click', () => {
+    if (sw.running()?.eventId === e.id) {
+      const s = sw.stop();
+      state.message = s?.discarded ? { text: t('Under 20 seconds – not kept.'), kind: '' } : { text: t('Stint kept: {0}. Send it to the PC when you are done.', sw.hm(s.seconds)), kind: 'ok' };
+    } else {
+      const list = sw.pending(e.id);
+      sw.start(e.id, state.driveLabel ?? list[list.length - 1]?.label ?? 'Session 1');
+      state.message = null;
+    }
+    route();
+  });
+  $('#swcancel')?.addEventListener('click', () => { sw.cancel(); route(); });
+  view().querySelectorAll('[data-min]').forEach(inp => inp.addEventListener('change', () => {
+    const m = parseFloat(String(inp.value).replace(',', '.'));
+    if (m > 0 && m <= 240) sw.update(inp.dataset.min, { seconds: Math.round(m * 60) });
+    route();
+  }));
+  view().querySelectorAll('[data-sdel]').forEach(b => b.addEventListener('click', () => {
+    if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = t('Really delete?'); b.classList.add('danger'); return; }
+    sw.remove(b.dataset.sdel); route();
+  }));
+  $('#swsend')?.addEventListener('click', async () => {
+    await queueStints(e.id, sw.pending(e.id));
+    state.outbox = (await store.get('outbox')) ?? [];
+    toast(t('Saved. It is sent at the next sync and appears on the PC in Approvals.'), 'ok');
+    doSync(false);
+  });
+}
+
 /** True while a withdrawal of this entry is on its way to the PC (or was sent). */
 function withdrawing(id) { return !!id && (state.outbox ?? []).some(x => x.kind === 'Withdraw' && x.payload?.clientRequestId === id); }
 /** Two taps: "Delete" → "Really delete?" (no browser dialog). */
@@ -272,6 +402,7 @@ function renderEvent(id) {
     ${c ? `<h2>${esc(t('Circuit'))}</h2>${trackOf(state.bundle, c.id)?.layoutImage ? `<div class="card">${layoutPicture(trackOf(state.bundle, c.id), c.name)}${trackOf(state.bundle, c.id).layoutSource ? `<div class="muted small">${esc(t('Source / permission: {0}', trackOf(state.bundle, c.id).layoutSource))}</div>` : ''}</div>` : ''}<div class="card list">${row(t('Circuit'), c.name)}${row('', [c.city, c.country].filter(Boolean).join(', '))}${row(t('Time zone'), c.timeZoneId)}${row(t('Track length'), c.lapLengthKm ? c.lapLengthKm + ' km' : '')}</div>` : ''}
     ${c ? ownVideosSection(trackOf(state.bundle, c.id), e.id) : ''}
     ${sched.length ? `<h2>${esc(t('Schedule'))}</h2><div class="card list">${sched.map(scheduleRow).join('')}</div>` : ''}
+    ${drivingSection(e)}
     ${consumablesSection(e)}
     ${money ? `<h2>${esc(t('Money'))}</h2><div class="card list">${money.expectedMaxAed ? row(t('Expected'), rangeShort(money.expectedMinAed, money.expectedMaxAed)) : row(t('Budget'), money.budgetAed ? aed(money.budgetAed) : '–')}${row(t('Actual'), aed(money.actualAed))}${row(t('Committed'), aed(money.committedAed))}${row(t('Outstanding'), aed(money.outstandingAed))}${row(t('Expected final'), aed(money.expectedFinalAed))}</div>` : ''}
     ${travel.length ? `<h2>${esc(t('Travel'))}</h2><div class="card list">${travel.map(travelRow).join('')}</div>` : ''}
@@ -356,7 +487,7 @@ async function renderProposals() {
       note = wr?.result.status === 'Refused' ? t('Already applied on the PC. Expenses, travel and payments are corrected on the PC.') : '';
     }
     // Deletable: not yet sent, waiting on the PC, or an applied consumables note. Applied money/travel records are corrected on the PC.
-    const canDelete = !w && (!o.uploaded || !pc || pc.status === 'Pending' || (pc.status === 'Applied' && o.kind === 'LogConsumables'));
+    const canDelete = !w && (!o.uploaded || !pc || pc.status === 'Pending' || (pc.status === 'Applied' && ['LogConsumables', 'LogDrivingTime'].includes(o.kind)));
     // Finished without effect (rejected, expired, failed, refused, withdrawn, duplicate): only removed from this list; the PC keeps its record.
     const finished = (pc && ['Rejected', 'Expired', 'Failed'].includes(pc.status)) || (r && !accepted) || r?.result.status === 'Duplicate' || (wr && wr.result.status !== 'Refused');
     const hideBtn = finished ? `<button class="btn small ghost" data-hide="${esc(o.clientRequestId)}">${esc(t('Remove from list'))}</button>` : '';
@@ -733,6 +864,7 @@ async function route() {
     case 'documents': html = S() ? desk.renderFiles(ctx()) : renderOverview(); break;
     case 'proposals': html = await renderProposals(); break;
     case 'new': html = renderNew(a, b); break;
+    case 'drive': html = S() ? renderDrive(a) : renderOverview(); break;
     case 'settings': html = await renderSettings(); break;
     default: html = renderOverview();
   }
@@ -743,6 +875,7 @@ async function route() {
   if (S() && ['invoices', 'doc', 'parts', 'analytics', 'documents'].includes(r)) desk.bindDesk(view(), ctx());
   if (r === 'new') { if (a === 'consumables') bindConsumables(); else bindNew(a); }
   if (r === 'settings') bindSettings();
+  if (r === 'drive' && S()) bindDrive(a);
   bindScope();
   document.getElementById('updatebtn')?.addEventListener('click', installUpdate);
   view().querySelectorAll('[data-hide]').forEach(el => el.addEventListener('click', async () => {
@@ -775,6 +908,7 @@ async function doSync(manual, force = false) {
   state.syncing = true; route();
   try {
     if (force) { await sync.forgetCopy(); state.bundle = null; state.lastTransfer = null; }
+    else await autoSendStints();
     const r = await sync.run(force, APP_VERSION);
     state.bundle = await store.get('bundle');
     state.lastSync = await store.get('lastSync');
@@ -837,6 +971,8 @@ async function installUpdate() {
 
 async function boot() {
   window.addEventListener('hashchange', () => { if (state.cfg) route(); });
+  // Stopwatch display: always computed from the stored start time, so it is right after a locked screen or a restart.
+  setInterval(() => { const r = sw.running(); if (r) document.querySelectorAll('[data-swclock]').forEach(el => { el.textContent = sw.clock(sw.elapsed(r)); }); }, 1000);
   window.addEventListener('online', () => state.cfg && doSync(false));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') checkForUpdate();

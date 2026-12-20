@@ -254,7 +254,7 @@ export function renderParts(ctx) {
 
 // ───────────── Analytics ─────────────
 
-const RATIO = { 'Cost per event': 'Cost per event', 'Cost per track day': 'Cost per track day', 'Cost per session': 'Cost per session', 'Cost per kilometre': 'Cost per kilometre', 'Cost per operating hour': 'Cost per operating hour' };
+const RATIO = { 'Cost per event': 'Cost per event', 'Cost per track day': 'Cost per track day', 'Cost per session': 'Cost per session', 'Cost per kilometre': 'Cost per kilometre', 'Cost per operating hour': 'Cost per operating hour', 'Cost per scheduled hour': 'Cost per scheduled hour', 'Cost per driving hour': 'Cost per driving hour' };
 
 /** The desktop writes warnings and assumptions in English; the common ones are translated here. */
 export function translateNote(s) {
@@ -267,9 +267,10 @@ export function translateNote(s) {
     [/^(\d+) approved document\(s\) marked 'requires verification'(?: – .*)?$/, m => t("{0} approved document(s) marked 'requires verification'", m[1])],
   ];
   rules.push([/^(\d+) event\(s\), event-assigned costs only$/, m => t('{0} event(s), event-assigned costs only', m[1])],
-    [/^Usage data missing for: (.*)$/, m => t('Usage data missing for: {0}', m[1])],
+    [/^Usage data missing for: (.*)$/, m => t('Usage data missing for: {0}', m[1].replace(/\(incomplete\)/g, `(${t('incomplete')})`))],
     [/^No event-assigned costs( in selection)?$/, () => t('No event-assigned costs in this selection')],
-    [/^([\d.,]+) units across (\d+) event\(s\)$/, m => t('{0} units across {1} event(s)', m[1], m[2])]);
+    [/^([\d.,]+) units across (\d+) event\(s\)$/, m => t('{0} units across {1} event(s)', m[1], m[2])],
+    [/^([\d.,]+) (.+?) across (\d+) event\(s\)(?:; without: (.*))?$/, m => t('{0} {1} across {2} event(s)', m[1], t(m[2]), m[3]) + (m[4] ? '; ' + t('without: {0}', m[4].replace(/\(incomplete\)/g, `(${t('incomplete')})`)) : '')]);
   for (const [re, fn] of rules) { const m = s.match(re); if (m) return fn(m); }
   return t(s);
 }
