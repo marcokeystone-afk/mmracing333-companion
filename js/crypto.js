@@ -43,3 +43,10 @@ export async function open(sealedText, raw, purpose) {
     await importKey(raw), b64ToBytes(f.data));
   return dec.decode(pt);
 }
+
+/** Key of an invitation file (1.3): PBKDF2-SHA256 over the invitation code, compatible with CompanionSyncService.SealInvite. */
+export const normalizeInviteCode = c => String(c ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+export async function inviteKey(code, saltB64, iterations) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(normalizeInviteCode(code)), 'PBKDF2', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64ToBytes(saltB64), iterations }, base, 256));
+}

@@ -1,26 +1,24 @@
-// MM Racing 333 companion (iPhone web app). Offline-first: shows the copy stored on the phone and syncs through OneDrive.
+// MM Racing 333 companion web app (iPhone, iPad and PC browser). Offline-first: shows the copy stored on the device and syncs through OneDrive.
 import * as store from './store.js';
 import * as auth from './auth.js';
 import * as sync from './sync.js';
 import * as cons from './consumables.js';
-import { b64urlToBytes } from './crypto.js';
+import * as desk from './desk.js';
+import { Drive } from './graph.js';
+import { b64urlToBytes, open as openSealed, inviteKey, normalizeInviteCode } from './crypto.js';
 import { t, en, locale, getLang, setLang } from './i18n.js';
+import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName } from './ui.js';
 
-const APP_VERSION = '1.2.6';
-const DUBAI = 'Asia/Dubai';
-const $ = s => document.querySelector(s);
+const APP_VERSION = '1.3.0';
+/** Defaults of the desktop app (AppSettings): used for pairing with an invitation code, before the device knows the PC's settings. */
+const DEFAULT_CLIENT_ID = '17ea7655-70dd-485e-88c7-8559d5b5f6d5';
+const DEFAULT_FOLDER = 'MM Racing 333 Companion';
 const view = () => $('#view');
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const standalone = () => window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 
 let state = { cfg: null, bundle: null, signedIn: false, needsSignIn: false, syncing: false, message: null };
 
 // ───────────── Formatting ─────────────
-const aed = n => n == null ? '–' : 'AED ' + Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const dateOnly = d => d ? new Date(d + 'T00:00:00Z').toLocaleDateString(locale(), { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '–';
-const at = (utc, tz, withDay = true) => utc ? new Date(utc).toLocaleString(locale(), {
-  ...(withDay ? { weekday: 'short', day: '2-digit', month: 'short' } : {}), hour: '2-digit', minute: '2-digit', timeZone: tz || DUBAI }) : '–';
-const todayIso = () => new Date().toLocaleDateString('en-CA', { timeZone: DUBAI });
 function daysUntil(d) { return Math.round((Date.parse(d + 'T00:00:00Z') - Date.parse(todayIso() + 'T00:00:00Z')) / 86400000); }
 function countdown(e) {
   if (!e.startDate) return '';
@@ -29,8 +27,6 @@ function countdown(e) {
   if (n === 1) return t('tomorrow');
   return n > 0 ? t('in {0} days', n) : '';
 }
-const catClass = c => c === 'ClubChallengeRound' ? 'cc' : c === 'OwnersClubTrackday' ? 'foc' : 'other';
-const eventTitle = e => e.category === 'ClubChallengeRound' && e.roundNumber ? `${t('Round {0}', e.roundNumber)} – ${e.name}` : e.name;
 const dates = e => e.startDate ? (e.endDate && e.endDate !== e.startDate ? `${dateOnly(e.startDate)} – ${dateOnly(e.endDate)}` : dateOnly(e.startDate)) : '–';
 
 // ───────────── Data helpers ─────────────
@@ -81,7 +77,9 @@ function upcomingEvents() {
 
 // ───────────── Shell ─────────────
 function setTabs() {
-  const r = (location.hash.slice(2) || '').split('/')[0];
+  let r = (location.hash.slice(2) || '').split('/')[0];
+  if (r === 'doc') r = 'invoices';
+  if (r === 'event') r = 'calendar';
   document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('active', a.dataset.r === r));
   document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
 }
@@ -127,18 +125,29 @@ function renderOverview() {
   const m = money();
   const now = new Date().toISOString();
   const sched = s.schedule.filter(i => i.startUtc >= now).slice(0, 5);
-  return `
+  const pay = (m.payables ?? []).slice(0, 6).map(p => `<div class="li" data-go="#/doc/${p.documentId}"><div><div>${esc(docName(p.docType, p.label))}</div><div class="muted">${esc(p.supplier ?? '')}${p.dueDate ? ' · ' + esc(t('due {0}', dateOnly(p.dueDate))) : ''}</div></div><div class="right ${p.overdue ? 'bad' : ''}">${aed(p.outstandingAed)}</div></div>`).join('');
+  return `<div class="cols overview"><div>
     ${state.bundle.crestPngBase64 ? `<div class="hero"><img src="data:image/png;base64,${state.bundle.crestPngBase64}" alt=""><div><div class="brand">MM RACING 333</div><div class="muted">${esc(state.bundle.deviceName)}</div></div></div>` : ''}
     ${s.demo ? `<div class="banner warn">${esc(t('Demo data'))}</div>` : ''}
     ${active ? `<button class="btn primary big" data-go="#/new/consumables/${active.id}">🎙 ${esc(t('Record consumables'))}<span class="sub">${esc(eventTitle(active))}</span></button>` : ''}
     <h2>${esc(t('Next event'))}</h2>
     ${next ? eventCard(next) : `<div class="card muted">${esc(t('No upcoming event'))}</div>`}
+    ${sched.length ? `<h2>${esc(t('Upcoming'))}</h2><div class="card list">${sched.map(i => scheduleRow(i)).join('')}</div>` : ''}
+    </div><div>
     <div class="muted small scopehint">${esc(m.label)}</div>
     <div class="kpis">
       <div class="kpi"><div class="label">${esc(t('Costs'))}</div><div class="value">${aed(m.costs)}</div><div class="muted">${esc(t('Budget'))} ${aed(m.budget)}</div></div>
       <div class="kpi"><div class="label">${esc(t('Outstanding'))}</div><div class="value">${aed(m.outstanding)}</div><div class="${m.overdue > 0 ? 'bad' : 'muted'}">${esc(t('Overdue'))} ${aed(m.overdue)}</div></div>
     </div>
-    ${sched.length ? `<h2>${esc(t('Upcoming'))}</h2><div class="card list">${sched.map(i => scheduleRow(i)).join('')}</div>` : ''}`;
+    ${pay && state.bundle.desk ? `<div class="wideonly"><h2>${esc(t('Open payables'))}</h2><div class="card list">${pay}</div></div>` : ''}
+    ${state.bundle.desk ? `<div class="quick">${quickLinks()}</div>` : ''}
+    </div></div>`;
+}
+
+/** Links to the views of the desktop modules (on the phone they are not in the tab bar). */
+function quickLinks() {
+  return [['#/invoices', '🧾', t('Invoices & payments')], ['#/parts', '🔧', t('Parts & consumables')], ['#/analytics', '📊', t('Analytics')], ['#/documents', '📁', t('Documents')]]
+    .map(([h, i, l]) => `<a class="btn" href="${h}">${i} ${esc(l)}</a>`).join(' ');
 }
 
 function scheduleRow(i) {
@@ -219,7 +228,7 @@ function renderMoney() {
   if (!s) return '';
   const m = money();
   const seasonName = id => S()?.seasons?.find(x => x.id === id)?.name;
-  const pay = m.payables.map(p => `<div class="li stack"><div class="row2"><div><div>${esc(p.label)}</div>
+  const pay = m.payables.map(p => `<div class="li stack" ${state.bundle.desk ? `data-go="#/doc/${p.documentId}"` : ''}><div class="row2"><div><div>${esc(docName(p.docType, p.label))}</div>
       <div class="muted">${esc(p.supplier ?? '')}${p.seasonId && seasonName(p.seasonId) ? ' · ' + esc(t('Season {0}', seasonName(p.seasonId))) : ''}${p.dueDate ? ' · ' + esc(t('due {0}', dateOnly(p.dueDate))) : ''}${p.isAdvance ? ' · ' + esc(t('advance / pro forma')) : ''}</div></div>
       <div class="right ${p.overdue ? 'bad' : ''}">${aed(p.outstandingAed)}</div></div>
       ${p.grossAed != null ? `<div class="muted small">${esc(t('Invoice {0} − paid {1} − credit notes {2} = open {3}', aed(p.grossAed), aed(p.paidAed), aed(p.creditedAed), aed(p.outstandingAed)))}</div>` : ''}</div>`).join('');
@@ -234,6 +243,7 @@ function renderMoney() {
       <div class="kpi"><div class="label">${esc(t('Outstanding'))}</div><div class="value">${aed(m.outstanding)}</div></div>
       <div class="kpi"><div class="label">${esc(t('Overdue'))}</div><div class="value ${m.overdue > 0 ? 'bad' : ''}">${aed(m.overdue)}</div></div></div>
     <p class="muted small">${esc(t('Same figures as the desktop dashboard with the same season selected. Calculated on the PC.'))}</p>
+    ${state.bundle.desk ? `<div class="quick">${quickLinks()}</div>` : ''}
     ${pay ? `<h2>${esc(t('Open payables'))}</h2><div class="card list">${pay}</div>` : `<div class="card muted">${esc(t('No open invoices in this selection.'))}</div>`}
     ${ev ? `<h2>${esc(t('Event financials'))}</h2><div class="card list">${ev}</div>` : ''}`;
 }
@@ -500,9 +510,9 @@ async function renderSettings() {
     <div class="li"><span class="muted">${esc(t('Last successful transfer'))}</span><span class="right">${esc(stamp(state.lastTransfer))}</span></div>
     <div class="li"><span class="muted">Version</span><span class="right">${APP_VERSION}</span></div></div>
     <button class="btn" id="fullsync">⟳ ${esc(t('Force full sync'))}</button>
-    <p class="muted small">${esc(t('Deletes the copy on this iPhone and downloads all data from OneDrive again. Proposals not yet sent are kept.'))}</p>
+    <p class="muted small">${esc(t('Deletes the copy on this device and downloads all data from OneDrive again. Proposals not yet sent are kept.'))}</p>
     <button class="btn" id="signin2">${esc(t('Sign in with Microsoft'))}</button> <button class="btn ghost" id="signout">${esc(t('Sign out'))}</button>
-    <p><button class="btn danger" id="unpair">${esc(t('Unpair and delete all data on this iPhone'))}</button></p>
+    <p><button class="btn danger" id="unpair">${esc(t('Unpair and delete all data on this device'))}</button></p>
     <p class="muted small">${esc(t('Unofficial private team software – not a Ferrari product.'))}</p>`;
 }
 
@@ -511,7 +521,7 @@ function bindSettings() {
   $('#fullsync').addEventListener('click', () => doSync(true, true));
   $('#signin2').addEventListener('click', () => auth.signIn(state.cfg.clientId, true));
   $('#signout').addEventListener('click', async () => { await auth.signOut(); state.needsSignIn = true; route(); });
-  $('#unpair').addEventListener('click', async () => { if (confirm(t('Delete all MM Racing data on this iPhone? Proposals not yet sent are lost.'))) { await store.clear(); location.hash = ''; location.reload(); } });
+  $('#unpair').addEventListener('click', async () => { if (confirm(t('Delete all MM Racing data on this device? Proposals not yet sent are lost.'))) { await store.clear(); location.hash = ''; location.reload(); } });
 }
 
 // ───────────── Pairing ─────────────
@@ -526,10 +536,74 @@ function parsePairing(text) {
   } catch { return null; }
 }
 
-function renderWelcome() {
-  return `<div class="card center"><h2>${esc(t('Welcome'))}</h2><p>${esc(t('Pair this iPhone: on the PC open Settings → Companion app → Show QR code and scan it with the camera.'))}</p>
-    <button class="btn primary" id="paste">${esc(t('Paste pairing'))}</button>
-    <form id="pf" class="form"><label>${esc(t('or paste the pairing link here'))}<textarea name="link" rows="3"></textarea></label><button class="btn">${esc(t('Pair'))}</button></form></div>`;
+function renderWelcome(message) {
+  return `<div class="welcome">
+    ${message ? `<div class="banner bad">${esc(message)}</div>` : ''}
+    <div class="card"><h2>${esc(t('Welcome'))}</h2><div class="brand">MM RACING 333</div>
+      <p class="muted">${esc(t('Pair this browser once with the MM Racing app on your PC. Your data stays encrypted in your OneDrive.'))}</p></div>
+    <div class="cols">
+    <div class="card"><h2>🔑 ${esc(t('Pair with invitation code'))}</h2>
+      <p class="muted small">${esc(t('For a PC or tablet: on the PC open Settings → Companion app → Invite another PC or tablet. Then sign in here with the same Microsoft account and enter the code.'))}</p>
+      <form id="if" class="form"><label>${esc(t('Invitation code'))}<input name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX-XXXXX" maxlength="14" required></label>
+        <details><summary>${esc(t('Other OneDrive folder'))}</summary><label>${esc(t('OneDrive folder'))}<input name="folder" value="${esc(DEFAULT_FOLDER)}"></label></details>
+        <button class="btn primary">${esc(t('Continue: sign in with Microsoft'))}</button></form></div>
+    <div class="card"><h2>📷 ${esc(t('Pair with QR code'))}</h2>
+      <p class="muted small">${esc(t('For iPhone and iPad: on the PC open Settings → Companion app → Show QR code and scan it with the camera.'))}</p>
+      <button class="btn" id="paste">${esc(t('Paste pairing'))}</button>
+      <form id="pf" class="form"><label>${esc(t('or paste the pairing link here'))}<textarea name="link" rows="3"></textarea></label><button class="btn">${esc(t('Pair'))}</button></form></div>
+    </div>
+    <p class="muted small">${esc(t('Only pair your own devices. On a shared computer use Settings → Unpair when you are done.'))}</p></div>`;
+}
+
+/** Pairing with an invitation code (1.3): sign in to OneDrive first, then find the invitation the code opens. */
+async function startInvite(code, folder) {
+  if (normalizeInviteCode(code).length !== 10) return toastWelcome(t('The invitation code has 10 characters, e.g. 7KQ2M-XW9PA.'));
+  await store.set('pendingInvite', { code: normalizeInviteCode(code), folder: (folder || DEFAULT_FOLDER).trim(), created: Date.now() });
+  await auth.signIn(DEFAULT_CLIENT_ID, true);
+}
+
+async function claimInvite(pending) {
+  const drive = new Drive(() => auth.accessToken(DEFAULT_CLIENT_ID), pending.folder);
+  const files = (await drive.list('invites')).filter(f => f.name.endsWith('.json'));
+  for (const f of files) {
+    let inv;
+    try { inv = JSON.parse(await drive.readText(`invites/${f.name}`)); } catch { continue; }
+    if (inv?.format !== 'mmracing333.invite' || Date.parse(inv.expiresUtc) < Date.now()) continue;
+    try {
+      const key = await inviteKey(pending.code, inv.salt, inv.iterations);
+      const fragment = await openSealed(inv.sealed, key, 'invite');
+      const p = parsePairing('#' + fragment);
+      if (!p) continue;
+      try { await drive.remove(f); } catch { /* the PC removes it when it expires */ }
+      return p;
+    } catch { /* another invitation or a wrong code */ }
+  }
+  return null;
+}
+
+function toastWelcome(text) { document.body.classList.add('bare'); view().innerHTML = renderWelcome(text); bindWelcome(); }
+
+/** After the Microsoft sign-in of an invitation: pair, or explain what went wrong. Returns true when paired. */
+async function finishInvite() {
+  const pending = await store.get('pendingInvite');
+  if (!pending) return false;
+  view().innerHTML = `<div class="card center muted">${esc(t('Looking for the invitation in your OneDrive…'))}</div>`;
+  try {
+    await auth.handleRedirect(DEFAULT_CLIENT_ID);
+    if (!(await store.get('auth'))) { await store.del('pendingInvite'); return false; }
+    const p = await claimInvite(pending);
+    await store.del('pendingInvite');
+    if (!p) { toastWelcome(t('No valid invitation for this code in the OneDrive of {0}. Check the code and the account (same as on the PC), or create a new invitation on the PC.', (await auth.account()) ?? '–')); return true; }
+    if (p.clientId !== DEFAULT_CLIENT_ID) await auth.signOut(); // signed in for another app registration: sign in again for the PC's
+    await acceptPairing(p);
+    state.message = { text: t('Paired with {0}.', p.name), kind: 'ok' };
+    await start();
+    return true;
+  } catch (e) {
+    await store.del('pendingInvite');
+    toastWelcome(e.name === 'DriveError' ? t('Sync failed: {0}', await driveHint(e)) : e.message);
+    return true;
+  }
 }
 
 async function acceptPairing(p) {
@@ -543,6 +617,7 @@ async function acceptPairing(p) {
 }
 
 function bindWelcome() {
+  $('#if').addEventListener('submit', async e => { e.preventDefault(); const fd = new FormData(e.target); await startInvite(fd.get('code'), fd.get('folder')); });
   $('#paste').addEventListener('click', async () => {
     try { const p = parsePairing(await navigator.clipboard.readText()); if (await acceptPairing(p)) start(); } catch { toast(t('This pairing link is not valid.'), 'bad'); }
   });
@@ -559,12 +634,15 @@ function renderPairedInSafari(p) {
 let toastTimer;
 function toast(text, kind = '') { state.message = { text, kind }; clearTimeout(toastTimer); toastTimer = setTimeout(() => { state.message = null; route(); }, 6000); route(); }
 
+const ctx = () => ({ bundle: state.bundle, scope: view_(), scopeSelect: scopeSelect(), rerender: route });
+
 async function route() {
   setTabs();
   const [r, a, b] = (location.hash.slice(2) || '').split('/');
   if (location.hash !== state.lastHash) {
     if (r === 'new' && a === 'consumables') cons.reset(b ? +b : activeEvent()?.id ?? upcomingEvents()[0]?.id ?? null);
     else if (cons.draft.recording) cons.stopRecording();
+    if (state.lastHash !== undefined) window.scrollTo(0, 0);
     state.lastHash = location.hash;
   }
   state.outbox = (await store.get('outbox')) ?? [];
@@ -574,13 +652,21 @@ async function route() {
     case 'event': html = renderEvent(a); break;
     case 'travel': html = renderTravel(); break;
     case 'money': html = renderMoney(); break;
+    case 'invoices': html = S() ? desk.renderInvoices(ctx(), a || 'documents') : renderOverview(); break;
+    case 'doc': html = S() ? desk.renderDocument(ctx(), a) : renderOverview(); break;
+    case 'parts': html = S() ? desk.renderParts(ctx()) : renderOverview(); break;
+    case 'analytics': html = S() ? desk.renderAnalytics(ctx()) : renderOverview(); break;
+    case 'documents': html = S() ? desk.renderFiles(ctx()) : renderOverview(); break;
     case 'proposals': html = await renderProposals(); break;
     case 'new': html = renderNew(a, b); break;
     case 'settings': html = await renderSettings(); break;
     default: html = renderOverview();
   }
   view().innerHTML = banner() + html;
+  document.body.dataset.route = r || 'overview';
+  hydrate(view());
   bindCommon();
+  if (S() && ['invoices', 'doc', 'parts', 'analytics', 'documents'].includes(r)) desk.bindDesk(view(), ctx());
   if (r === 'new') { if (a === 'consumables') bindConsumables(); else bindNew(a); }
   if (r === 'settings') bindSettings();
   bindScope();
@@ -620,12 +706,12 @@ async function doSync(manual, force = false) {
     state.lastSync = await store.get('lastSync');
     state.lastTransfer = await store.get('lastTransfer');
     state.needsSignIn = false;
-    if (!r.snapshot && !state.bundle) state.message = { text: t('No data for this iPhone in the OneDrive of {0} yet. The PC must be connected to the same Microsoft account and have synchronised once.', (await auth.account()) ?? '–'), kind: 'bad' };
-    else if (force) state.message = { text: r.snapshot ? t('Full sync done: all data replaced with the PC data from {0}.', stamp(state.bundle?.publishedUtc)) : t('Full sync: no data for this iPhone in OneDrive yet.'), kind: r.snapshot ? 'ok' : 'bad' };
+    if (!r.snapshot && !state.bundle) state.message = { text: t('No data for this device in the OneDrive of {0} yet. The PC must be connected to the same Microsoft account and have synchronised once.', (await auth.account()) ?? '–'), kind: 'bad' };
+    else if (force) state.message = { text: r.snapshot ? t('Full sync done: all data replaced with the PC data from {0}.', stamp(state.bundle?.publishedUtc)) : t('Full sync: no data for this device in OneDrive yet.'), kind: r.snapshot ? 'ok' : 'bad' };
     else if (manual) state.message = { text: t('Synchronised: {0} sent, {1} receipts.', r.uploaded, r.receipts), kind: 'ok' };
   } catch (e) {
     if (e instanceof auth.SignInRequired) state.needsSignIn = true;
-    else if (e.name === 'WrongKeyError') state.message = { text: t('The data on the PC is a different pairing. Pair this iPhone again.'), kind: 'bad' };
+    else if (e.name === 'WrongKeyError') state.message = { text: t('The data on the PC is a different pairing. Pair this device again.'), kind: 'bad' };
     else if (e.name === 'DriveError') state.message = { text: t('Sync failed: {0}', await driveHint(e)), kind: 'bad' };
     else if (e instanceof TypeError) state.message = { text: t('Sync failed: {0}', t('No connection to OneDrive. Check the internet connection and try again.')), kind: 'bad' };
     else state.message = { text: t('Sync failed: {0}', e.message), kind: 'bad' };
@@ -634,7 +720,10 @@ async function doSync(manual, force = false) {
 
 async function start() {
   state.cfg = await store.get('config');
-  if (!state.cfg) { document.body.classList.add('bare'); view().innerHTML = renderWelcome(); bindWelcome(); return; }
+  if (!state.cfg) {
+    if (await finishInvite()) return;
+    document.body.classList.add('bare'); view().innerHTML = renderWelcome(); bindWelcome(); return;
+  }
   document.body.classList.remove('bare');
   state.bundle = await store.get('bundle');
   state.lastSync = await store.get('lastSync');
