@@ -263,7 +263,7 @@ export function translateNote(s) {
     [/^Due within 7 days: (.*) \((.*)\) (AED [\d,.-]+) on (.*)$/, m => t('Due within 7 days: {0} ({1}) {2} on {3}', m[1], m[2], m[3], m[4])],
     [/^Forecast (AED [\d,.-]+) exceeds season budget (AED [\d,.-]+)$/, m => t('Forecast {0} exceeds season budget {1}', m[1], m[2])],
     [/^(\d+) imported document\(s\) awaiting review – not yet included in totals$/, m => t('{0} imported document(s) awaiting review – not yet included in totals', m[1])],
-    [/^(\d+) approved document\(s\) marked 'requires verification'$/, m => t("{0} approved document(s) marked 'requires verification'", m[1])],
+    [/^(\d+) approved document\(s\) marked 'requires verification'(?: – .*)?$/, m => t("{0} approved document(s) marked 'requires verification'", m[1])],
   ];
   rules.push([/^(\d+) event\(s\), event-assigned costs only$/, m => t('{0} event(s), event-assigned costs only', m[1])],
     [/^Usage data missing for: (.*)$/, m => t('Usage data missing for: {0}', m[1])],

@@ -238,7 +238,7 @@ const de = {
   'Due within 7 days: {0} ({1}) {2} on {3}': 'Fällig innerhalb 7 Tagen: {0} ({1}) {2} am {3}',
   'Forecast {0} exceeds season budget {1}': 'Prognose {0} überschreitet das Saisonbudget {1}',
   '{0} imported document(s) awaiting review – not yet included in totals': '{0} importierte(r) Beleg(e) warten auf Prüfung – noch nicht in den Summen',
-  '{0} approved document(s) marked \'requires verification\'': '{0} freigegebene(r) Beleg(e) mit „Prüfung erforderlich“',
+  '{0} approved document(s) marked \'requires verification\'': '{0} freigegebene(r) Beleg(e) mit „Prüfung erforderlich“ – am PC unter Rechnungen & Zahlungen → „Als geprüft markieren“',
   'No events in this selection.': 'Keine Events in dieser Auswahl.',
   'Variance': 'Abweichung',
   'Utilisation': 'Auslastung',
