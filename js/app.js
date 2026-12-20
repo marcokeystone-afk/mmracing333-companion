@@ -10,7 +10,7 @@ import { b64urlToBytes, open as openSealed, inviteKey, normalizeInviteCode } fro
 import { t, en, locale, getLang, setLang } from './i18n.js';
 import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName, pct } from './ui.js';
 
-const APP_VERSION = '1.4.5';
+const APP_VERSION = '1.4.6';
 /** Defaults of the desktop app (AppSettings): used for pairing with an invitation code, before the device knows the PC's settings. */
 const DEFAULT_CLIENT_ID = '17ea7655-70dd-485e-88c7-8559d5b5f6d5';
 const DEFAULT_FOLDER = 'MM Racing 333 Companion';
@@ -222,10 +222,15 @@ function scheduleRow(i) {
 }
 
 function renderCalendar() {
-  const ev = [...(S()?.events ?? [])].sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? '') || (a.roundNumber ?? 0) - (b.roundNumber ?? 0));
+  // Same as the desktop calendar (1.4.6): only the season chosen in the season selector (default: current season), seasons in
+  // order, rounds by date and round number – so a previous season's R4/R5 never stands before this season's R1.
+  const v = view_(), seasons = S()?.seasons ?? [];
+  const seasonStart = id => seasons.find(x => x.id === id)?.startDate ?? '';
+  const ev = [...(S()?.events ?? [])].filter(e => v?.seasonId == null || e.seasonId === v.seasonId)
+    .sort((a, b) => seasonStart(a.seasonId).localeCompare(seasonStart(b.seasonId)) || (a.startDate ?? '').localeCompare(b.startDate ?? '') || (a.roundNumber ?? 0) - (b.roundNumber ?? 0));
   const nextId = upcomingEvents()[0]?.id;
   const group = (title, list) => list.length ? `<h2 class="grouphead">${esc(title)}</h2><div class="calgrid">${list.map(e => calendarCard(e, nextId)).join('')}</div>` : '';
-  return `<div class="pagehead"><h1>${esc(t('Event Calendar'))}</h1></div>`
+  return `<div class="pagehead"><h1>${esc(t('Event Calendar'))}</h1></div>${scopeSelect()}`
     + group(t('Club Challenge'), ev.filter(e => e.category === 'ClubChallengeRound'))
     + group(t('Ferrari Owners Club (FOC) – Trackdays'), ev.filter(e => e.category === 'OwnersClubTrackday'))
     + group(t('Other events'), ev.filter(e => !['ClubChallengeRound', 'OwnersClubTrackday'].includes(e.category)));
