@@ -129,6 +129,7 @@ table.grid tfoot td { border-top: 1px solid var(--border); border-bottom: 0; col
 .quick .btn { text-decoration: none; color: var(--platinum); flex: 1 1 calc(50% - 6px); text-align: center; }
 .wideonly { display: none; }
 nav.tabs a.wide { display: none; }
+nav.tabs a .full { display: none; }
 .welcome { max-width: 980px; margin: 0 auto; }
 .welcome .brand { font-weight: 700; letter-spacing: .08em; margin-bottom: 4px; }
 .form input[name=code] { font: 600 22px/1.2 ui-monospace, "SF Mono", Consolas, monospace; letter-spacing: .12em; text-transform: uppercase; }
@@ -151,6 +152,8 @@ nav.tabs a.wide { display: none; }
     background: linear-gradient(180deg, #0E1522, var(--background)); overflow-y: auto; }
   nav.tabs a, nav.tabs a.wide { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; font-size: 14px; text-align: left; padding: 9px 12px; border-radius: 8px; margin: 1px 0; }
   nav.tabs a .ic { display: inline-block; width: 22px; font-size: 16px; text-align: center; }
+  nav.tabs a .full { display: inline; }
+  nav.tabs a .short, nav.tabs a.narrow { display: none; }
   nav.tabs a.active { background: var(--panel); }
   nav.tabs a:hover { background: var(--panel-hover); color: var(--platinum); }
   body.bare { padding-left: 0; }
@@ -198,3 +201,30 @@ nav.tabs a.wide { display: none; }
 .kpis.dash { grid-template-columns: 1fr 1fr; }
 @media (min-width: 760px) { .carhero .carimg { max-height: 420px; object-fit: contain; } .carhero .carname { font-size: 28px; } }
 @media (min-width: 1000px) { .kpis.dash { grid-template-columns: repeat(3, 1fr); } }
+
+/* Event calendar cards with circuit layout (1.4), as on the desktop */
+.calgrid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+.calgrid .card { margin: 0; }
+.calcard { text-align: left; width: 100%; display: flex; flex-direction: column; gap: 3px; }
+.calcard .row { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.calcard .money { border-top: 1px solid var(--border); padding-top: 6px; margin-top: 4px; justify-content: flex-start; gap: 0; }
+.calcard .money > span { flex: 1; }
+.picwrap { position: relative; margin: -2px 0 8px; }
+.picwrap .badge { position: absolute; top: 8px; left: 8px; }
+.picwrap .badge.next { left: auto; right: 8px; background: #E0A526; color: #0B1019; }
+.trackpic { background: #fff; border-radius: 8px; height: 150px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.trackpic img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.trackpic.empty { background: #0B1424; color: var(--muted); font: 700 34px/1 inherit; letter-spacing: .06em; }
+.card > .trackpic { height: 240px; margin-bottom: 6px; }
+h2.grouphead { border-left: 3px solid var(--cc); padding-left: 8px; }
+.corners .corner { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.corners .corner:last-child { border-bottom: 0; }
+.corner .tn { flex: 0 0 56px; background: #1B2F4E; border-radius: 6px; text-align: center; font-weight: 700; padding: 3px 0; align-self: flex-start; }
+.corner .tn span { display: block; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+.corner .cn { font-weight: 600; }
+a.li.video { color: inherit; text-decoration: none; }
+a.li.video .play { color: var(--accent); font-size: 18px; }
+.badge.pro { background: #2F6FD0; color: #fff; font-size: 10.5px; }
+@media (min-width: 760px) { .calgrid { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1300px) { .calgrid { grid-template-columns: repeat(3, 1fr); } }
+@media (min-width: 1650px) { .calgrid { grid-template-columns: repeat(4, 1fr); } }

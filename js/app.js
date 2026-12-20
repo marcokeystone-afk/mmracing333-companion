@@ -4,12 +4,13 @@ import * as auth from './auth.js';
 import * as sync from './sync.js';
 import * as cons from './consumables.js';
 import * as desk from './desk.js';
+import { trackOf, layoutPicture, guideSection } from './tracks.js';
 import { Drive } from './graph.js';
 import { b64urlToBytes, open as openSealed, inviteKey, normalizeInviteCode } from './crypto.js';
 import { t, en, locale, getLang, setLang } from './i18n.js';
 import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName, pct } from './ui.js';
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.4.0';
 /** Defaults of the desktop app (AppSettings): used for pairing with an invitation code, before the device knows the PC's settings. */
 const DEFAULT_CLIENT_ID = '17ea7655-70dd-485e-88c7-8559d5b5f6d5';
 const DEFAULT_FOLDER = 'MM Racing 333 Companion';
@@ -112,8 +113,40 @@ function eventCard(e) {
     <div class="row"><span class="badge ${catClass(e.category)}">${esc(e.category === 'ClubChallengeRound' ? t('Club Challenge') : e.category === 'OwnersClubTrackday' ? 'FOC' : en(e.category))}</span>
     <span class="muted">${esc(countdown(e))}</span></div>
     <div class="title">${esc(eventTitle(e))}</div>
-    <div class="muted">${esc(dates(e))}${c ? ' · ' + esc(c.city || c.name) : ''}</div>
+    <div class="muted">${esc(dates(e))}${c ? ' · ' + esc(c.name) : ''}</div>
     ${e.dateVerified ? '' : `<div class="warnline">⚠ ${esc(t('Date not yet verified'))}</div>`}
+  </button>`;
+}
+
+/** Badge as on the desktop calendar cards: R1 (Lauf 1), FOC or the category. */
+function badge(e) {
+  if (e.category === 'ClubChallengeRound') return e.roundNumber ? t('R{0}', e.roundNumber) : 'CC';
+  return e.category === 'OwnersClubTrackday' ? 'FOC' : en(e.category);
+}
+/** Short date range as on the desktop cards: "05–06 Nov. 2026". */
+function shortDates(e) {
+  if (!e.startDate) return t('Date to be confirmed');
+  const d = iso => new Date(iso + 'T12:00:00Z'), o = (x, opt) => d(x).toLocaleDateString(locale(), { timeZone: 'UTC', ...opt });
+  const s = e.startDate, x = e.endDate ?? s;
+  if (x === s) return o(s, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+  if (s.slice(0, 7) === x.slice(0, 7)) return `${o(s, { day: '2-digit' })}–${o(x, { day: '2-digit', month: 'short', year: 'numeric' })}`;
+  return `${o(s, { day: '2-digit', month: 'short' })} – ${o(x, { day: '2-digit', month: 'short', year: 'numeric' })}`;
+}
+function isPast(e) { const end = e.endDate ?? e.startDate; return !!end && end < todayIso(); }
+
+/** Calendar card like on the desktop: circuit layout, name, circuit, place, dates, status, budget and actual. Tap opens the event page. */
+function calendarCard(e, nextId) {
+  const c = circuit(e.circuitId), tr = trackOf(state.bundle, e.circuitId);
+  const m = S()?.summary?.eventFinancials?.find(x => x.eventId === e.id);
+  const when = e.status === 'Cancelled' ? t('Cancelled') : isPast(e) ? t('Completed') : countdown(e);
+  return `<button class="card event calcard ${catClass(e.category)} ${isPast(e) ? 'past' : ''}" data-go="#/event/${e.id}">
+    <div class="picwrap">${layoutPicture(tr, c?.name)}<span class="badge ${catClass(e.category)}">${esc(badge(e))}</span>${e.id === nextId ? `<span class="badge next">${esc(t('NEXT'))}</span>` : ''}</div>
+    <div class="title">${esc(e.name)}</div>
+    <div>${esc(c?.name ?? t('Circuit not set'))}</div>
+    <div class="muted small">${esc([c?.city, c?.country].filter(Boolean).join(', '))}</div>
+    <div class="row"><strong>${esc(shortDates(e))}</strong><span class="muted">${esc(when)}</span></div>
+    <div class="${e.dateVerified ? 'ok' : 'warnline'} small">${e.dateVerified ? '✓ ' + esc(t('Date verified')) : '⚠ ' + esc(t('Date not yet verified'))} <span class="muted">${esc(en(e.status))}</span></div>
+    <div class="row money"><span><span class="muted small">${esc(t('Budget'))}</span><br>${m?.budgetAed ? aed(m.budgetAed) : '–'}</span><span><span class="muted small">${esc(t('Actual'))}</span><br>${aed(m?.actualAed ?? 0)}</span></div>
   </button>`;
 }
 
@@ -176,7 +209,7 @@ function heroCard() {
 
 /** Links to the views of the desktop modules (on the phone they are not in the tab bar). */
 function quickLinks() {
-  return [['#/invoices', '🧾', t('Invoices & payments')], ['#/parts', '🔧', t('Parts & consumables')], ['#/analytics', '📊', t('Analytics')], ['#/documents', '📁', t('Documents')]]
+  return [['#/invoices', '🧾', t('Invoices & Payments')], ['#/parts', '🔧', t('Parts & Consumables')], ['#/analytics', '📊', t('Analytics & Reports')], ['#/documents', '📁', t('Document Centre')]]
     .map(([h, i, l]) => `<a class="btn" href="${h}">${i} ${esc(l)}</a>`).join(' ');
 }
 
@@ -187,10 +220,12 @@ function scheduleRow(i) {
 }
 
 function renderCalendar() {
-  const ev = [...(S()?.events ?? [])].sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? ''));
-  const group = (title, list) => list.length ? `<h2>${esc(title)}</h2>${list.map(eventCard).join('')}` : '';
-  return group(t('Club Challenge'), ev.filter(e => e.category === 'ClubChallengeRound'))
-    + group(t('Ferrari Owners Club'), ev.filter(e => e.category === 'OwnersClubTrackday'))
+  const ev = [...(S()?.events ?? [])].sort((a, b) => (a.startDate ?? '').localeCompare(b.startDate ?? '') || (a.roundNumber ?? 0) - (b.roundNumber ?? 0));
+  const nextId = upcomingEvents()[0]?.id;
+  const group = (title, list) => list.length ? `<h2 class="grouphead">${esc(title)}</h2><div class="calgrid">${list.map(e => calendarCard(e, nextId)).join('')}</div>` : '';
+  return `<div class="pagehead"><h1>${esc(t('Event Calendar'))}</h1></div>`
+    + group(t('Club Challenge'), ev.filter(e => e.category === 'ClubChallengeRound'))
+    + group(t('Ferrari Owners Club (FOC) – Trackdays'), ev.filter(e => e.category === 'OwnersClubTrackday'))
     + group(t('Other events'), ev.filter(e => !['ClubChallengeRound', 'OwnersClubTrackday'].includes(e.category)));
 }
 
@@ -227,13 +262,14 @@ function renderEvent(id) {
     <div class="card event ${catClass(e.category)}"><div class="title big">${esc(eventTitle(e))}</div>
       <div class="muted">${esc(dates(e))} · ${esc(en(e.status))} ${esc(countdown(e))}</div>
       <div class="${e.dateVerified ? 'ok' : 'warnline'}">${e.dateVerified ? '✓ ' + esc(t('Date verified')) : '⚠ ' + esc(t('Date not yet verified'))}</div></div>
-    ${c ? `<h2>${esc(t('Circuit'))}</h2><div class="card list">${row(t('Circuit'), c.name)}${row('', [c.city, c.country].filter(Boolean).join(', '))}${row(t('Time zone'), c.timeZoneId)}${row('km', c.lapLengthKm ? c.lapLengthKm + ' km' : '')}</div>` : ''}
+    ${c ? `<h2>${esc(t('Circuit'))}</h2>${trackOf(state.bundle, c.id)?.layoutImage ? `<div class="card">${layoutPicture(trackOf(state.bundle, c.id), c.name)}${trackOf(state.bundle, c.id).layoutSource ? `<div class="muted small">${esc(t('Source / permission: {0}', trackOf(state.bundle, c.id).layoutSource))}</div>` : ''}</div>` : ''}<div class="card list">${row(t('Circuit'), c.name)}${row('', [c.city, c.country].filter(Boolean).join(', '))}${row(t('Time zone'), c.timeZoneId)}${row(t('Track length'), c.lapLengthKm ? c.lapLengthKm + ' km' : '')}</div>` : ''}
     ${sched.length ? `<h2>${esc(t('Schedule'))}</h2><div class="card list">${sched.map(scheduleRow).join('')}</div>` : ''}
     ${consumablesSection(e)}
     ${money ? `<h2>${esc(t('Money'))}</h2><div class="card list">${row(t('Budget'), money.budgetAed ? aed(money.budgetAed) : '–')}${row(t('Actual'), aed(money.actualAed))}${row(t('Committed'), aed(money.committedAed))}${row(t('Outstanding'), aed(money.outstandingAed))}${row(t('Expected final'), aed(money.expectedFinalAed))}</div>` : ''}
     ${travel.length ? `<h2>${esc(t('Travel'))}</h2><div class="card list">${travel.map(travelRow).join('')}</div>` : ''}
     ${[e.technicalSupport, e.driverCoaching, e.transportation, e.tyresAndConsumables].some(Boolean) ? `<h2>${esc(t('Vehicle'))}</h2><div class="card list">${row(t('Technical support'), e.technicalSupport)}${row(t('Driver coaching'), e.driverCoaching)}${row(t('Transportation'), e.transportation)}${row(t('Tyres & consumables'), e.tyresAndConsumables)}</div>` : ''}
-    <button class="btn" data-go="#/new/invoice/${e.id}">📄 ${esc(t('Upload invoice'))}</button> <button class="btn" data-go="#/new/expense/${e.id}">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel/${e.id}">+ ${esc(t('Record travel'))}</button>`;
+    <button class="btn" data-go="#/new/invoice/${e.id}">📄 ${esc(t('Upload invoice'))}</button> <button class="btn" data-go="#/new/expense/${e.id}">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel/${e.id}">+ ${esc(t('Record travel'))}</button>
+    ${c ? guideSection(trackOf(state.bundle, c.id), c.name) : ''}`;
 }
 
 function travelRow(x) {

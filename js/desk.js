@@ -136,7 +136,7 @@ export function renderInvoices(ctx, tab = 'documents') {
     : '';
   const tabs = [['documents', t('Invoices')], ['payments', t('Payments')], ['commitments', t('Planned & committed')]]
     .map(([k, l]) => `<a class="seg ${k === tab ? 'on' : ''}" href="#/invoices/${k}">${esc(l)}</a>`).join('');
-  return `<div class="pagehead"><h1>${esc(t('Invoices & payments'))}</h1>${printBtn()}</div>
+  return `<div class="pagehead"><h1>${esc(t('Invoices & Payments'))}</h1>${printBtn()}</div>
     ${ctx.scopeSelect}${kpiRow()}
     <div class="segs noprint">${tabs}</div>
     <div class="filters noprint">${filters}${search(page)}</div>
@@ -242,7 +242,7 @@ export function renderParts(ctx) {
     { k: 'event', label: t('Event'), v: l => evName(l.eventId), h: l => `<a href="#/event/${l.eventId}">${esc(evName(l.eventId))}</a>` },
     { k: 'items', label: t('Recorded at the track'), v: l => l.items.length, h: l => esc(l.items.map(i => `${i.quantity} × ${i.description || en(i.kind)}${i.position ? ' (' + i.position + ')' : ''}`).join(', ') || '–') + (l.transcript ? `<div class="muted small">„${esc(l.transcript)}“</div>` : '') },
   ], logs, { empty: t('Nothing recorded at the track yet.') });
-  return `<div class="pagehead"><h1>${esc(t('Parts & consumables'))}</h1>${printBtn()}</div>
+  return `<div class="pagehead"><h1>${esc(t('Parts & Consumables'))}</h1>${printBtn()}</div>
     ${ctx.scopeSelect}
     <h2>${esc(t('Purchased (approved invoices)'))}</h2>
     <div class="filters noprint">${sel('parts', 'cat', [['', t('All categories')], ...cats.map(c => [c, en(c)])], t('Category'))}${search('parts')}</div>
@@ -299,7 +299,7 @@ export function renderAnalytics(ctx) {
   const fc = a.forecast;
   const ratios = a.ratios.map(r => `<div class="li ratio"><span>${esc(t(RATIO[r.name] ?? r.name))}${r.basis ? `<div class="muted small">${esc(translateNote(r.basis))}</div>` : ''}</span><span class="right">${r.valueAed != null ? esc(aed(r.valueAed)) : `<span class="muted small">${esc(translateNote(r.unavailableReason ?? '–'))}</span>`}</span></div>`).join('');
   const warnings = (D().warnings ?? []).map(w => `<div class="li"><span class="warnline">⚠ ${esc(translateNote(w))}</span></div>`).join('');
-  return `<div class="pagehead"><h1>${esc(t('Analytics'))}</h1>${printBtn()}</div>
+  return `<div class="pagehead"><h1>${esc(t('Analytics & Reports'))}</h1>${printBtn()}</div>
     ${ctx.scopeSelect}
     <div class="kpis wide">
       <div class="kpi"><div class="label">${esc(t('Operating costs'))}</div><div class="value">${aed(total)}</div><div class="muted">${esc(t('Budget'))} ${aed(v.budgetAed)}</div></div>
@@ -349,7 +349,7 @@ export function renderFiles(ctx) {
   C = ctx;
   if (!D()) return needsDesk();
   const kinds = [...new Set(D().files.map(x => x.kind))].sort((a, b) => en(a).localeCompare(en(b)));
-  return `<div class="pagehead"><h1>${esc(t('Documents'))}</h1>${printBtn()}</div>
+  return `<div class="pagehead"><h1>${esc(t('Document Centre'))}</h1>${printBtn()}</div>
     ${ctx.scopeSelect}
     <div class="filters noprint">${sel('files', 'kind', [['', t('All document types')], ...kinds.map(k => [k, en(k)])], t('Type'))}${search('files')}</div>
     <div id="deskbody" data-page="files">${filesBody()}</div>

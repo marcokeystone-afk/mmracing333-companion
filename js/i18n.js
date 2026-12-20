@@ -1,5 +1,15 @@
 // German is the default (like the desktop app); English source texts are the keys.
 const de = {
+  'Event Calendar': 'Eventkalender', 'Travel & Accommodation': 'Reisen & Unterkunft', 'Invoices & Payments': 'Rechnungen & Zahlungen', 'Parts & Consumables': 'Teile & Verbrauchsmaterial',
+  'Analytics & Reports': 'Analysen & Berichte', 'Document Centre': 'Belegzentrale', 'Approvals': 'Freigaben',
+  'Date to be confirmed': 'Datum noch offen', 'R{0}': 'L{0}', 'NEXT': 'NÄCHSTES', 'Completed': 'Abgeschlossen', 'Cancelled': 'Abgesagt', 'Circuit not set': 'Strecke nicht gesetzt',
+  'Ferrari Owners Club (FOC) – Trackdays': 'Ferrari Owners Club (FOC) – Trackdays', 'Source / permission: {0}': 'Quelle / Erlaubnis: {0}',
+  'Track guide': 'Streckenführer', 'Track length': 'Streckenlänge', 'Corners': 'Kurven', 'Direction': 'Fahrtrichtung', 'Longest straight': 'Längste Gerade',
+  'clockwise': 'im Uhrzeigersinn', 'anticlockwise': 'gegen den Uhrzeigersinn', 'left': 'links', 'right': 'rechts',
+  'Corner by corner': 'Kurve für Kurve', 'Onboard videos': 'Onboard-Videos', 'Pro reference lap': 'Profi-Referenzrunde', 'Ferrari stream': 'Ferrari-Stream',
+  'Event video': 'Event-Video', 'Other car': 'Anderes Fahrzeug', 'Layout {0}': 'Variante {0}', 'Sources': 'Quellen',
+  'Search more onboards on YouTube': 'Weitere Onboards auf YouTube suchen', 'No track guide for this circuit yet.': 'Für diese Strecke gibt es noch keinen Streckenführer.',
+  'Video links and data checked on {0}.': 'Videolinks und Daten geprüft am {0}.',
   'Overview': 'Übersicht', 'Calendar': 'Kalender', 'Travel': 'Reisen', 'Money': 'Geld', 'Proposals': 'Vorschläge', 'Settings': 'Einstellungen',
   'Next event': 'Nächstes Event', 'No upcoming event': 'Kein anstehendes Event', 'today': 'heute', 'running': 'läuft', 'in {0} days': 'in {0} Tagen', 'tomorrow': 'morgen',
   'Date verified': 'Datum verifiziert', 'Date not yet verified': 'Datum noch nicht geprüft',
