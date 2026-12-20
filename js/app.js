@@ -10,7 +10,7 @@ import { b64urlToBytes, open as openSealed, inviteKey, normalizeInviteCode } fro
 import { t, en, locale, getLang, setLang } from './i18n.js';
 import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName, pct } from './ui.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.2';
 /** Defaults of the desktop app (AppSettings): used for pairing with an invitation code, before the device knows the PC's settings. */
 const DEFAULT_CLIENT_ID = '17ea7655-70dd-485e-88c7-8559d5b5f6d5';
 const DEFAULT_FOLDER = 'MM Racing 333 Companion';
@@ -53,10 +53,12 @@ function scopeSelect() {
   return `<label class="scope">${esc(t('Season'))}<select id="scope">${vs.map(v => `<option value="${esc(v.key)}" ${v === cur ? 'selected' : ''}>${esc(scopeLabel(v))}</option>`).join('')}</select></label>`;
 }
 function bindScope() { $('#scope')?.addEventListener('change', e => { try { localStorage.setItem('scope', e.target.value); } catch { /* private mode */ } route(); }); }
+/** "AED 100,000 – 130,000": the owner's expected range, as the PC sends it. */
+function rangeShort(min, max) { return `${aed(min).replace(/\.00$/, '')} – ${aed(max).replace(/^AED\s*/, '').replace(/\.00$/, '')}`; }
 /** Figures of the selected season, or (older PC version) the old all-seasons summary. */
 function money() {
   const v = view_(), m = S()?.summary;
-  if (v) return { label: scopeLabel(v), costs: v.operatingAed, budget: v.budgetAed, invoiced: v.invoicedAed, paid: v.paidAed, outstanding: v.outstandingAed,
+  if (v) return { label: scopeLabel(v), costs: v.operatingAed, budget: v.budgetAed, roundMin: v.roundMinAed, roundMax: v.roundMaxAed, invoiced: v.invoicedAed, paid: v.paidAed, outstanding: v.outstandingAed,
     overdue: v.overdueAed, committed: v.committedAed, payables: v.openPayables };
   return m ? { label: t('All seasons'), costs: m.currentSeasonCostsAed, budget: m.currentSeasonBudgetAed, invoiced: null, paid: null, outstanding: m.outstandingAed,
     overdue: m.overdueAed, committed: m.committedAed, payables: m.openPayables.map(p => ({ ...p, outstandingAed: p.outstandingAed, overdue: p.overdue })) } : null;
@@ -146,7 +148,7 @@ function calendarCard(e, nextId) {
     <div class="muted small">${esc([c?.city, c?.country].filter(Boolean).join(', '))}</div>
     <div class="row"><strong>${esc(shortDates(e))}</strong><span class="muted">${esc(when)}</span></div>
     <div class="${e.dateVerified ? 'ok' : 'warnline'} small">${e.dateVerified ? '✓ ' + esc(t('Date verified')) : '⚠ ' + esc(t('Date not yet verified'))} <span class="muted">${esc(en(e.status))}</span></div>
-    <div class="row money"><span><span class="muted small">${esc(t('Budget'))}</span><br>${m?.budgetAed ? aed(m.budgetAed) : '–'}</span><span><span class="muted small">${esc(t('Actual'))}</span><br>${aed(m?.actualAed ?? 0)}</span></div>
+    <div class="row money">${m?.expectedMaxAed ? `<span><span class="muted small">${esc(t('Expected'))}</span><br>${esc(rangeShort(m.expectedMinAed, m.expectedMaxAed))}</span>` : `<span><span class="muted small">${esc(t('Budget'))}</span><br>${m?.budgetAed ? aed(m.budgetAed) : '–'}</span>`}<span><span class="muted small">${esc(t('Actual'))}</span><br><span class="${m?.expectedMaxAed && m.actualAed > m.expectedMaxAed ? 'bad' : ''}">${aed(m?.actualAed ?? 0)}</span></span></div>
   </button>`;
 }
 
@@ -174,12 +176,12 @@ function renderOverview() {
     </div><div>
     <h2>${esc(t('Dashboard'))} <span class="muted small">· ${esc(m.label)}</span></h2>
     <div class="kpis dash">
-      ${kpi(t('Costs'), aed(m.costs), m.budget ? `${esc(t('Budget'))} ${aed(m.budget)}${v?.budgetUtilisationPercent != null ? ` · ${esc(pct(v.budgetUtilisationPercent))}` : ''}` : esc(t('no budget set')))}
+      ${kpi(t('Costs'), aed(m.costs), m.budget ? `${esc(t('Budget'))} ${aed(m.budget)}${v?.budgetUtilisationPercent != null ? ` · ${esc(pct(v.budgetUtilisationPercent))}` : ''}` : m.roundMax ? `${esc(t('Expected per round'))} ${esc(rangeShort(m.roundMin, m.roundMax))}` : esc(t('no budget set')))}
       ${kpi(t('Outstanding'), aed(m.outstanding), '')}
       ${kpi(t('Overdue'), aed(m.overdue), '', m.overdue > 0 ? 'bad' : '')}
       ${kpi(t('Committed'), aed(m.committed), '')}
       ${m.paid != null ? kpi(t('Paid'), aed(m.paid), `${esc(t('Invoiced'))} ${aed(m.invoiced)}`) : ''}
-      ${fc ? kpi(t('Forecast'), aed(fc.forecastTotalAed), esc(t('projection, not actual')), fc.budgetAed && fc.forecastTotalAed > fc.budgetAed ? 'bad' : '') : ''}
+      ${fc ? kpi(t('Forecast'), aed(fc.forecastTotalAed), fc.forecastMaxAed ? `${esc(t('Range'))} ${esc(rangeShort(fc.forecastMinAed, fc.forecastMaxAed))} · ${esc(t('projection, not actual'))}` : esc(t('projection, not actual')), fc.budgetAed && fc.forecastTotalAed > fc.budgetAed ? 'bad' : '') : ''}
     </div>
     ${warnings ? `<h2>${esc(t('Notes from the PC'))}</h2><div class="card list">${warnings}</div>` : ''}
     ${state.bundle.desk ? `<div class="quick">${quickLinks()}</div>` : ''}
@@ -265,7 +267,7 @@ function renderEvent(id) {
     ${c ? `<h2>${esc(t('Circuit'))}</h2>${trackOf(state.bundle, c.id)?.layoutImage ? `<div class="card">${layoutPicture(trackOf(state.bundle, c.id), c.name)}${trackOf(state.bundle, c.id).layoutSource ? `<div class="muted small">${esc(t('Source / permission: {0}', trackOf(state.bundle, c.id).layoutSource))}</div>` : ''}</div>` : ''}<div class="card list">${row(t('Circuit'), c.name)}${row('', [c.city, c.country].filter(Boolean).join(', '))}${row(t('Time zone'), c.timeZoneId)}${row(t('Track length'), c.lapLengthKm ? c.lapLengthKm + ' km' : '')}</div>` : ''}
     ${sched.length ? `<h2>${esc(t('Schedule'))}</h2><div class="card list">${sched.map(scheduleRow).join('')}</div>` : ''}
     ${consumablesSection(e)}
-    ${money ? `<h2>${esc(t('Money'))}</h2><div class="card list">${row(t('Budget'), money.budgetAed ? aed(money.budgetAed) : '–')}${row(t('Actual'), aed(money.actualAed))}${row(t('Committed'), aed(money.committedAed))}${row(t('Outstanding'), aed(money.outstandingAed))}${row(t('Expected final'), aed(money.expectedFinalAed))}</div>` : ''}
+    ${money ? `<h2>${esc(t('Money'))}</h2><div class="card list">${money.expectedMaxAed ? row(t('Expected'), rangeShort(money.expectedMinAed, money.expectedMaxAed)) : row(t('Budget'), money.budgetAed ? aed(money.budgetAed) : '–')}${row(t('Actual'), aed(money.actualAed))}${row(t('Committed'), aed(money.committedAed))}${row(t('Outstanding'), aed(money.outstandingAed))}${row(t('Expected final'), aed(money.expectedFinalAed))}</div>` : ''}
     ${travel.length ? `<h2>${esc(t('Travel'))}</h2><div class="card list">${travel.map(travelRow).join('')}</div>` : ''}
     ${[e.technicalSupport, e.driverCoaching, e.transportation, e.tyresAndConsumables].some(Boolean) ? `<h2>${esc(t('Vehicle'))}</h2><div class="card list">${row(t('Technical support'), e.technicalSupport)}${row(t('Driver coaching'), e.driverCoaching)}${row(t('Transportation'), e.transportation)}${row(t('Tyres & consumables'), e.tyresAndConsumables)}</div>` : ''}
     <button class="btn" data-go="#/new/invoice/${e.id}">📄 ${esc(t('Upload invoice'))}</button> <button class="btn" data-go="#/new/expense/${e.id}">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel/${e.id}">+ ${esc(t('Record travel'))}</button>
@@ -299,7 +301,7 @@ function renderMoney() {
       <div class="right ${p.overdue ? 'bad' : ''}">${aed(p.outstandingAed)}</div></div>
       ${p.grossAed != null ? `<div class="muted small">${esc(t('Invoice {0} − paid {1} − credit notes {2} = open {3}', aed(p.grossAed), aed(p.paidAed), aed(p.creditedAed), aed(p.outstandingAed)))}</div>` : ''}</div>`).join('');
   const ev = s.summary.eventFinancials.map(f => ({ f, e: eventById(f.eventId) })).filter(x => x.e && (x.f.actualAed || x.f.committedAed || x.f.budgetAed))
-    .map(({ f, e }) => `<div class="li" data-go="#/event/${e.id}"><div>${esc(eventTitle(e))}</div><div class="right">${aed(f.expectedFinalAed)}<div class="muted">${esc(t('Budget'))} ${f.budgetAed ? aed(f.budgetAed) : '–'}</div></div></div>`).join('');
+    .map(({ f, e }) => `<div class="li" data-go="#/event/${e.id}"><div>${esc(eventTitle(e))}</div><div class="right">${aed(f.expectedFinalAed)}<div class="muted">${f.expectedMaxAed ? `${esc(t('Expected'))} ${esc(rangeShort(f.expectedMinAed, f.expectedMaxAed))}` : `${esc(t('Budget'))} ${f.budgetAed ? aed(f.budgetAed) : '–'}`}</div></div></div>`).join('');
   return `${scopeSelect()}
     <div class="kpis">
       <div class="kpi"><div class="label">${esc(t('Costs'))}</div><div class="value">${aed(m.costs)}</div><div class="muted">${esc(t('Budget'))} ${aed(m.budget)}</div></div>

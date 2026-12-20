@@ -297,6 +297,8 @@ const de = {
   '{0} units across {1} event(s)': '{0} Einheiten über {1} Event(s)',
   'Dashboard': 'Dashboard',
   'no budget set': 'kein Budget hinterlegt',
+  'Expected per round': 'Erwartung pro Lauf', 'Range': 'Spanne', 'Budget / expected': 'Budget / Erwartung', 'Round {0} – ': 'Lauf {0} – ',
+  '{0}: {1} is above the expected {2}–{3} per round': '{0}: {1} liegt über den erwarteten {2}–{3} pro Lauf',
   'Forecast': 'Prognose',
   'projection, not actual': 'Hochrechnung, kein Ist',
   'Livery: {0}': 'Lackierung: {0}',

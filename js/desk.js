@@ -261,6 +261,7 @@ export function translateNote(s) {
   const rules = [
     [/^Overdue: (.*) \((.*)\) (AED [\d,.-]+) – (\d+) day\(s\) overdue$/, m => t('Overdue: {0} ({1}) {2} – {3} day(s) overdue', m[1], m[2], m[3], m[4])],
     [/^Due within 7 days: (.*) \((.*)\) (AED [\d,.-]+) on (.*)$/, m => t('Due within 7 days: {0} ({1}) {2} on {3}', m[1], m[2], m[3], m[4])],
+    [/^(.*): (AED [\d,.-]+) is above the expected (AED [\d,.-]+)–(AED [\d,.-]+) per round$/, m => t('{0}: {1} is above the expected {2}–{3} per round', m[1].replace(/^Round (\d+) – /, (_, n) => t('Round {0} – ', n)), m[2], m[3], m[4])],
     [/^Forecast (AED [\d,.-]+) exceeds season budget (AED [\d,.-]+)$/, m => t('Forecast {0} exceeds season budget {1}', m[1], m[2])],
     [/^(\d+) imported document\(s\) awaiting review – not yet included in totals$/, m => t('{0} imported document(s) awaiting review – not yet included in totals', m[1])],
     [/^(\d+) approved document\(s\) marked 'requires verification'(?: – .*)?$/, m => t("{0} approved document(s) marked 'requires verification'", m[1])],
@@ -283,8 +284,8 @@ export function renderAnalytics(ctx) {
     { k: 'event', label: t('Event'), v: r => ev(r.eventId)?.startDate, h: r => { const e = ev(r.eventId); return e ? `<a href="#/event/${e.id}">${esc(eventTitle(e))}</a>` : '–'; } },
     { k: 'cat', label: t('Category'), cls: 'hide-s', v: r => ev(r.eventId)?.category, h: r => { const e = ev(r.eventId); return e ? `<span class="badge ${catClass(e.category)}">${esc(e.category === 'ClubChallengeRound' ? 'CC' : e.category === 'OwnersClubTrackday' ? 'FOC' : en(e.category))}</span>` : ''; } },
     { k: 'date', label: t('Date'), cls: 'hide-s', v: r => ev(r.eventId)?.startDate, h: r => esc(shortDate(ev(r.eventId)?.startDate)) },
-    { k: 'budget', label: t('Budget'), cls: 'num hide-s', v: r => r.budgetAed, h: r => esc(r.budgetAed ? num(r.budgetAed) : '–') },
-    { k: 'actual', label: t('Actual'), cls: 'num', v: r => r.actualAed, h: r => esc(num(r.actualAed)) },
+    { k: 'budget', label: t('Budget / expected'), cls: 'num hide-s', v: r => r.budgetAed || r.expectedMaxAed, h: r => esc(r.budgetAed ? num(r.budgetAed) : r.expectedMaxAed ? `${num(r.expectedMinAed)}–${num(r.expectedMaxAed)}` : '–') },
+    { k: 'actual', label: t('Actual'), cls: 'num', v: r => r.actualAed, h: r => r.expectedMaxAed && r.actualAed > r.expectedMaxAed ? `<span class="bad">${esc(num(r.actualAed))}</span>` : esc(num(r.actualAed)) },
     { k: 'com', label: t('Committed'), cls: 'num hide-s', v: r => r.committedAed, h: r => esc(num(r.committedAed)) },
     { k: 'open', label: t('Outstanding'), cls: 'num hide-s', v: r => r.outstandingAed, h: r => esc(num(r.outstandingAed)) },
     { k: 'final', label: t('Expected final'), cls: 'num', v: r => r.expectedFinalAed, h: r => `<b>${esc(num(r.expectedFinalAed))}</b>` },
