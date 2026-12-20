@@ -7,9 +7,9 @@ import * as desk from './desk.js';
 import { Drive } from './graph.js';
 import { b64urlToBytes, open as openSealed, inviteKey, normalizeInviteCode } from './crypto.js';
 import { t, en, locale, getLang, setLang } from './i18n.js';
-import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName } from './ui.js';
+import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName, pct } from './ui.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 /** Defaults of the desktop app (AppSettings): used for pairing with an invitation code, before the device knows the PC's settings. */
 const DEFAULT_CLIENT_ID = '17ea7655-70dd-485e-88c7-8559d5b5f6d5';
 const DEFAULT_FOLDER = 'MM Racing 333 Companion';
@@ -123,25 +123,55 @@ function renderOverview() {
   const next = upcomingEvents()[0];
   const active = state.bundle?.proposalsEnabled ? activeEvent() : null;
   const m = money();
+  const v = view_();
+  const fc = v?.analytics?.forecast;
   const now = new Date().toISOString();
   const sched = s.schedule.filter(i => i.startUtc >= now).slice(0, 5);
   const pay = (m.payables ?? []).slice(0, 6).map(p => `<div class="li" data-go="#/doc/${p.documentId}"><div><div>${esc(docName(p.docType, p.label))}</div><div class="muted">${esc(p.supplier ?? '')}${p.dueDate ? ' · ' + esc(t('due {0}', dateOnly(p.dueDate))) : ''}</div></div><div class="right ${p.overdue ? 'bad' : ''}">${aed(p.outstandingAed)}</div></div>`).join('');
-  return `<div class="cols overview"><div>
-    ${state.bundle.crestPngBase64 ? `<div class="hero"><img src="data:image/png;base64,${state.bundle.crestPngBase64}" alt=""><div><div class="brand">MM RACING 333</div><div class="muted">${esc(state.bundle.deviceName)}</div></div></div>` : ''}
+  const warnings = (state.bundle.desk?.warnings ?? []).slice(0, 4).map(w => `<div class="li"><span class="warnline">⚠ ${esc(desk.translateNote(w))}</span></div>`).join('');
+  const kpi = (label, value, sub, cls = '') => `<div class="kpi"><div class="label">${esc(label)}</div><div class="value ${cls}">${value}</div>${sub ? `<div class="muted">${sub}</div>` : ''}</div>`;
+  return `${heroCard()}
     ${s.demo ? `<div class="banner warn">${esc(t('Demo data'))}</div>` : ''}
     ${active ? `<button class="btn primary big" data-go="#/new/consumables/${active.id}">🎙 ${esc(t('Record consumables'))}<span class="sub">${esc(eventTitle(active))}</span></button>` : ''}
+    <div class="cols overview"><div>
     <h2>${esc(t('Next event'))}</h2>
     ${next ? eventCard(next) : `<div class="card muted">${esc(t('No upcoming event'))}</div>`}
     ${sched.length ? `<h2>${esc(t('Upcoming'))}</h2><div class="card list">${sched.map(i => scheduleRow(i)).join('')}</div>` : ''}
-    </div><div>
-    <div class="muted small scopehint">${esc(m.label)}</div>
-    <div class="kpis">
-      <div class="kpi"><div class="label">${esc(t('Costs'))}</div><div class="value">${aed(m.costs)}</div><div class="muted">${esc(t('Budget'))} ${aed(m.budget)}</div></div>
-      <div class="kpi"><div class="label">${esc(t('Outstanding'))}</div><div class="value">${aed(m.outstanding)}</div><div class="${m.overdue > 0 ? 'bad' : 'muted'}">${esc(t('Overdue'))} ${aed(m.overdue)}</div></div>
-    </div>
     ${pay && state.bundle.desk ? `<div class="wideonly"><h2>${esc(t('Open payables'))}</h2><div class="card list">${pay}</div></div>` : ''}
+    </div><div>
+    <h2>${esc(t('Dashboard'))} <span class="muted small">· ${esc(m.label)}</span></h2>
+    <div class="kpis dash">
+      ${kpi(t('Costs'), aed(m.costs), m.budget ? `${esc(t('Budget'))} ${aed(m.budget)}${v?.budgetUtilisationPercent != null ? ` · ${esc(pct(v.budgetUtilisationPercent))}` : ''}` : esc(t('no budget set')))}
+      ${kpi(t('Outstanding'), aed(m.outstanding), '')}
+      ${kpi(t('Overdue'), aed(m.overdue), '', m.overdue > 0 ? 'bad' : '')}
+      ${kpi(t('Committed'), aed(m.committed), '')}
+      ${m.paid != null ? kpi(t('Paid'), aed(m.paid), `${esc(t('Invoiced'))} ${aed(m.invoiced)}`) : ''}
+      ${fc ? kpi(t('Forecast'), aed(fc.forecastTotalAed), esc(t('projection, not actual')), fc.budgetAed && fc.forecastTotalAed > fc.budgetAed ? 'bad' : '') : ''}
+    </div>
+    ${warnings ? `<h2>${esc(t('Notes from the PC'))}</h2><div class="card list">${warnings}</div>` : ''}
     ${state.bundle.desk ? `<div class="quick">${quickLinks()}</div>` : ''}
     </div></div>`;
+}
+
+const SWATCH = [[['black', 'schwarz', 'nero'], '#111111'], [['yellow', 'gelb', 'giallo'], '#F2C230'], [['red', 'rot', 'rosso'], '#C8102E'], [['white', 'weiß', 'weiss', 'bianco'], '#F4F4F4'],
+  [['silver', 'silber', 'argento'], '#B8C0C8'], [['blue', 'blau', 'blu'], '#1F4E9C'], [['green', 'grün', 'gruen', 'verde'], '#1E7B45'], [['orange', 'arancio'], '#E87722'],
+  [['grey', 'gray', 'grau', 'grigio'], '#6B6F75'], [['gold', 'oro'], '#C9A227']];
+/** Same colour words as the desktop livery cards. */
+function swatches(scheme) {
+  const words = String(scheme ?? '').toLowerCase().split(/[^\p{L}]+/u);
+  return [...new Set(words.map(w => SWATCH.find(([ws]) => ws.includes(w))?.[1]).filter(Boolean))].slice(0, 4);
+}
+
+/** Top of the desktop dashboard: the car of the season with its livery (owner's own photo), else the crest. */
+function heroCard() {
+  const h = state.bundle.hero, crest = state.bundle.crestPngBase64;
+  if (!h) return crest ? `<div class="hero"><img src="data:image/png;base64,${crest}" alt=""><div><div class="brand">MM RACING 333</div><div class="muted">${esc(state.bundle.deviceName)}</div></div></div>` : '';
+  const sw = swatches(h.colourScheme).map(c => `<span class="sw" data-c="${c}"></span>`).join('');
+  return `<div class="carhero ${h.photoJpegBase64 ? 'photo' : ''}">
+    ${h.photoJpegBase64 ? `<img class="carimg" src="data:image/jpeg;base64,${h.photoJpegBase64}" alt="">` : crest ? `<img class="crest" src="data:image/png;base64,${crest}" alt="">` : ''}
+    <div class="carinfo"><div class="brand">MM RACING 333</div>
+      <div class="carname">${esc(h.vehicle ?? '')}${h.carNumber ? ` <span class="num">#${esc(h.carNumber)}</span>` : ''}</div>
+      <div class="carsub">${h.season ? esc(t('Season {0}', h.season)) : ''}${h.livery ? ` · ${esc(t('Livery: {0}', h.livery))}` : ''} ${sw}</div></div></div>`;
 }
 
 /** Links to the views of the desktop modules (on the phone they are not in the tab bar). */

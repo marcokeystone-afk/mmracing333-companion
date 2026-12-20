@@ -49,6 +49,9 @@ export function bars(items, fmt = aed) {
 }
 
 /** Bar widths are set through the DOM (the content security policy allows no inline styles). */
-export function hydrate(root) { root.querySelectorAll('[data-w]').forEach(el => { el.style.width = el.dataset.w + '%'; }); }
+export function hydrate(root) {
+  root.querySelectorAll('[data-w]').forEach(el => { el.style.width = el.dataset.w + '%'; });
+  root.querySelectorAll('[data-c]').forEach(el => { el.style.background = el.dataset.c; });
+}
 
 export { t, en };

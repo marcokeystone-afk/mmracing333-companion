@@ -285,6 +285,11 @@ const de = {
   'Usage data missing for: {0}': 'Nutzungsdaten fehlen für: {0}',
   'No event-assigned costs in this selection': 'Keine eventbezogenen Kosten in dieser Auswahl',
   '{0} units across {1} event(s)': '{0} Einheiten über {1} Event(s)',
+  'Dashboard': 'Dashboard',
+  'no budget set': 'kein Budget hinterlegt',
+  'Forecast': 'Prognose',
+  'projection, not actual': 'Hochrechnung, kein Ist',
+  'Livery: {0}': 'Lackierung: {0}',
 };
 let lang = localStorage.getItem('lang') || 'de';
 export const getLang = () => lang;
