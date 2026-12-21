@@ -11,7 +11,7 @@ import { b64urlToBytes, open as openSealed, inviteKey, normalizeInviteCode } fro
 import { t, en, locale, getLang, setLang } from './i18n.js';
 import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName, pct } from './ui.js';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 /** Defaults of the desktop app (AppSettings): used for pairing with an invitation code, before the device knows the PC's settings. */
 const DEFAULT_CLIENT_ID = '17ea7655-70dd-485e-88c7-8559d5b5f6d5';
 const DEFAULT_FOLDER = 'MM Racing 333 Companion';
@@ -84,6 +84,7 @@ function setTabs() {
   let r = (location.hash.slice(2) || '').split('/')[0];
   if (r === 'doc') r = 'invoices';
   if (r === 'event' || r === 'drive') r = 'calendar';
+  if (r === 'odo') r = 'overview';
   document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('active', a.dataset.r === r));
   document.querySelectorAll('[data-t]').forEach(el => { el.textContent = t(el.dataset.t); });
 }
@@ -190,6 +191,7 @@ function renderOverview() {
       ${fc ? kpi(t('Forecast'), aed(fc.forecastTotalAed), fc.forecastMaxAed ? `${esc(t('Range'))} ${esc(rangeShort(fc.forecastMinAed, fc.forecastMaxAed))} · ${esc(t('projection, not actual'))}` : esc(t('projection, not actual')), fc.budgetAed && fc.forecastTotalAed > fc.budgetAed ? 'bad' : '') : ''}
     </div>
     ${warnings ? `<h2>${esc(t('Notes from the PC'))}</h2><div class="card list">${warnings}</div>` : ''}
+    ${odoCard()}
     ${state.bundle.desk ? `<div class="quick">${quickLinks()}</div>` : ''}
     </div></div>`;
 }
@@ -257,6 +259,93 @@ function consumablesSection(e) {
     ${rows.length ? `<div class="card list">${rows.join('')}</div>` : ''}
     ${state.bundle?.proposalsEnabled ? `<button class="btn primary big" data-go="#/new/consumables/${e.id}">🎙 ${esc(t('Record consumables'))}</button>` : ''}`;
 }
+// ───────────── Technical programme, reports, odometer (1.5.1) ─────────────
+
+const extraOf = id => (state.bundle?.eventExtras ?? []).find(x => x.eventId === id);
+const odoOf = () => (state.bundle?.odometer ?? [])[0];
+const km = n => n == null ? '–' : `${Number(n).toLocaleString(locale())} km`;
+
+/** Same rows as "Technical programme" on the PC. Tyres come from the tyre sets used at the event (invoices); costs only from invoices. */
+function techSection(e, row) {
+  const x = extraOf(e.id);
+  const sets = x?.tyres ? (x.tyres / 4).toLocaleString(locale(), { maximumFractionDigits: 1 }) : '';
+  const tyres = !x?.tyres ? '' : x.tyresFront > 0 && x.tyresFront < x.tyres ? t('{0} + {1} tyres = {2} set(s)', x.tyresFront, x.tyres - x.tyresFront, sets) : t('{0} tyre(s) = {1} set(s)', x.tyres, sets);
+  const rows = row(t('Livery'), x?.livery) + row(t('Technical support'), e.technicalSupport) + row(t('Driver coaching'), e.driverCoaching) + row(t('Transportation'), e.transportation)
+    + row(t('Tyres & consumables'), e.tyresAndConsumables) + row(t('Tyres used'), tyres) + row(t('Km (odometer)'), x?.kmOdometer != null ? km(x.kmOdometer) : '');
+  return `${rows ? `<h2>${esc(t('Technical programme'))}</h2><div class="card list">${rows}</div>` : ''}
+    ${state.bundle?.proposalsEnabled ? `<button class="btn" data-go="#/odo/${e.id}">🚗 ${esc(t('Odometer'))}</button>` : ''}`;
+}
+
+/** Coach reports and lap analyses stored on the PC; the PC puts a copy into OneDrive and sends the link. */
+function reportsSection(e) {
+  const docs = (state.bundle?.eventDocs ?? []).filter(d => d.eventId === e.id);
+  if (!docs.length) return '';
+  return `<h2>${esc(t('Documents'))}</h2><div class="card list">${docs.map(d => `<div class="li"><div><div>${esc(d.title)}</div>
+      <div class="muted small">${esc(t(d.kind === 'DriverReport' ? 'Report' : 'Document'))}${d.date ? ' · ' + esc(dateOnly(d.date)) : ''} · ${(d.sizeBytes / 1024 / 1024).toFixed(1)} MB</div></div>
+      <div class="right">${d.url ? `<a class="btn small" href="${esc(d.url)}" target="_blank" rel="noopener">${esc(t('Open file'))}</a> <a class="btn small ghost" href="${esc(d.url + (d.url.includes('?') ? '&' : '?') + 'download=1')}" target="_blank" rel="noopener">${esc(t('Download'))}</a>` : `<span class="muted small">${esc(t('only on the PC'))}</span>`}</div></div>`).join('')}</div>`;
+}
+
+function odoCard() {
+  const o = odoOf();
+  if (!o) return '';
+  const last = o.readings?.[0];
+  return `<h2>🚗 ${esc(t('Odometer'))}</h2><div class="card list" data-go="#/odo"><div class="li"><div><div class="big">${esc(km(o.latestKm))}</div>
+    <div class="muted small">${esc(o.vehicle)}${o.latestDate ? ' · ' + esc(dateOnly(o.latestDate)) : ''}${last?.isEstimate ? ' · ' + esc(t('approximate')) : ''}</div></div>
+    <div class="right">${state.bundle?.proposalsEnabled ? `<span class="btn small">${esc(t('Enter'))}</span>` : '›'}</div></div></div>`;
+}
+
+function renderOdo(eventId) {
+  const o = odoOf();
+  const ev = eventId ? eventById(+eventId) : (activeEvent() ?? [...(S()?.events ?? [])].filter(isPast).sort((a, b) => (b.startDate ?? '').localeCompare(a.startDate ?? ''))[0]);
+  const waiting = (state.outbox ?? []).filter(x => x.kind === 'LogOdometer' && !isApplied(x) && !x.withdrawn)
+    .map(x => `<div class="li"><div><div>${esc(x.summary)}</div><div class="muted small">${esc(x.uploaded ? t('Waiting for approval') : t('Waiting to upload'))}</div></div><div class="status">${delButton(x.clientRequestId)}</div></div>`);
+  const hist = (o?.readings ?? []).filter(r => !withdrawing(r.clientRequestId)).map(r => `<div class="li"><div><div>${esc(km(r.km))}${r.isEstimate ? ' ≈' : ''} <span class="muted small">${esc(dateOnly(r.date))}</span></div>
+      <div class="muted small">${esc([r.kmSincePrevious != null ? t('+{0} km since the previous reading', r.kmSincePrevious.toLocaleString(locale())) : '', r.eventId && eventById(r.eventId) ? eventTitle(eventById(r.eventId)) : '', r.note, r.hasPhoto ? '📷' : '', r.source].filter(Boolean).join(' · '))}</div></div>
+      ${r.clientRequestId ? `<div class="status">${delButton(r.clientRequestId)}</div>` : ''}</div>`);
+  return `<button class="btn ghost small" data-back>‹ ${esc(t('Back'))}</button>
+    <h2>🚗 ${esc(t('Odometer'))}</h2>
+    ${state.bundle?.proposalsEnabled ? `<form id="f" class="card form">
+    <p class="muted small">${esc(t('Note the odometer after every race weekend. A photo of the display is optional; the PC keeps it with the reading.'))}</p>
+    <div class="two"><label>${esc(t('Odometer km'))}<input name="km" inputmode="numeric" required placeholder="${o?.latestKm ?? ''}"></label>
+    <label>${esc(t('Date'))}<input type="date" name="date" value="${todayIso()}" required></label></div>
+    <label>${esc(t('Event'))}<select name="eventId">${eventOptions(ev?.id)}</select></label>
+    <label class="filepick"><span class="btn">📷 ${esc(t('Photo of the display (optional)'))}</span><input type="file" id="odofile" accept="image/*"></label>
+    <div id="fileinfo" class="muted"></div>
+    <label class="check"><input type="checkbox" name="estimate"> ${esc(t('approximate (check later)'))}</label>
+    <label>${esc(t('Note (optional)'))}<input name="note" maxlength="300"></label>
+    <button class="btn primary">${esc(t('Save for the PC'))}</button></form>` : ''}
+    ${waiting.length ? `<div class="card list">${waiting.join('')}</div>` : ''}
+    <h2>${esc(t('History'))}</h2>${hist.length ? `<div class="card list">${hist.join('')}</div>` : `<div class="card muted">${esc(t('No reading yet.'))}</div>`}`;
+}
+
+function bindOdo() {
+  view().querySelector('[data-back]')?.addEventListener('click', () => history.back());
+  const f = $('#f');
+  if (!f) return;
+  let photo = null;
+  $('#odofile').addEventListener('change', async e => {
+    const file = e.target.files?.[0];
+    photo = null;
+    if (!file) { $('#fileinfo').textContent = ''; return; }
+    $('#fileinfo').textContent = t('Preparing…');
+    try { photo = await prepareUpload(file); $('#fileinfo').textContent = `✓ ${photo.fileName} · ${(photo.size / 1024 / 1024).toFixed(1)} MB`; }
+    catch (err) { $('#fileinfo').textContent = t('Could not read the file: {0}', err.message); }
+  });
+  f.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const d = Object.fromEntries(new FormData(f));
+    const value = num(d.km);
+    if (!(value >= 0) || value > 1000000 || Math.round(value) !== value) return toast(t('Please fill in: {0}', t('Odometer km')), 'bad');
+    const e = d.eventId ? eventById(+d.eventId) : null;
+    const payload = { date: d.date, km: value, estimate: !!d.estimate, eventId: e ? e.id : null, note: d.note || null };
+    const summary = `${t('Odometer')}: ${km(value)}${d.estimate ? ' ≈' : ''} · ${dateOnly(d.date)}${e ? ' – ' + eventTitle(e) : ''}`;
+    await sync.queueProposal('LogOdometer', payload, summary, null, photo ? { fileName: photo.fileName.replace(/^[^.]*/, 'odometer-' + d.date), contentType: photo.contentType, base64: photo.base64 } : null);
+    toast(t('Saved. It is sent at the next sync and appears on the PC in Approvals.'), 'ok');
+    route();
+    doSync(false);
+  });
+}
+
 // ───────────── Driving time (stopwatch, 1.5) ─────────────
 
 const drivingOf = id => (state.bundle?.driving ?? []).find(d => d.eventId === id);
@@ -406,7 +495,8 @@ function renderEvent(id) {
     ${consumablesSection(e)}
     ${money ? `<h2>${esc(t('Money'))}</h2><div class="card list">${money.expectedMaxAed ? row(t('Expected'), rangeShort(money.expectedMinAed, money.expectedMaxAed)) : row(t('Budget'), money.budgetAed ? aed(money.budgetAed) : '–')}${row(t('Actual'), aed(money.actualAed))}${row(t('Committed'), aed(money.committedAed))}${row(t('Outstanding'), aed(money.outstandingAed))}${row(t('Expected final'), aed(money.expectedFinalAed))}</div>` : ''}
     ${travel.length ? `<h2>${esc(t('Travel'))}</h2><div class="card list">${travel.map(travelRow).join('')}</div>` : ''}
-    ${[e.technicalSupport, e.driverCoaching, e.transportation, e.tyresAndConsumables].some(Boolean) ? `<h2>${esc(t('Vehicle'))}</h2><div class="card list">${row(t('Technical support'), e.technicalSupport)}${row(t('Driver coaching'), e.driverCoaching)}${row(t('Transportation'), e.transportation)}${row(t('Tyres & consumables'), e.tyresAndConsumables)}</div>` : ''}
+    ${techSection(e, row)}
+    ${reportsSection(e)}
     <button class="btn" data-go="#/new/invoice/${e.id}">📄 ${esc(t('Upload invoice'))}</button> <button class="btn" data-go="#/new/expense/${e.id}">+ ${esc(t('Record expense'))}</button> <button class="btn" data-go="#/new/travel/${e.id}">+ ${esc(t('Record travel'))}</button>
     ${c ? guideSection(trackOf(state.bundle, c.id), c.name) : ''}`;
 }
@@ -865,6 +955,7 @@ async function route() {
     case 'proposals': html = await renderProposals(); break;
     case 'new': html = renderNew(a, b); break;
     case 'drive': html = S() ? renderDrive(a) : renderOverview(); break;
+    case 'odo': html = S() ? renderOdo(a) : renderOverview(); break;
     case 'settings': html = await renderSettings(); break;
     default: html = renderOverview();
   }
@@ -876,6 +967,7 @@ async function route() {
   if (r === 'new') { if (a === 'consumables') bindConsumables(); else bindNew(a); }
   if (r === 'settings') bindSettings();
   if (r === 'drive' && S()) bindDrive(a);
+  if (r === 'odo' && S()) bindOdo();
   bindScope();
   document.getElementById('updatebtn')?.addEventListener('click', installUpdate);
   view().querySelectorAll('[data-hide]').forEach(el => el.addEventListener('click', async () => {
