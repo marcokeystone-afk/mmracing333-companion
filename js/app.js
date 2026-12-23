@@ -11,7 +11,7 @@ import { b64urlToBytes, open as openSealed, inviteKey, normalizeInviteCode } fro
 import { t, en, locale, getLang, setLang } from './i18n.js';
 import { DUBAI, $, esc, aed, dateOnly, at, todayIso, catClass, eventTitle, hydrate, docName, pct } from './ui.js';
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.5.2';
 /** Defaults of the desktop app (AppSettings): used for pairing with an invitation code, before the device knows the PC's settings. */
 const DEFAULT_CLIENT_ID = '17ea7655-70dd-485e-88c7-8559d5b5f6d5';
 const DEFAULT_FOLDER = 'MM Racing 333 Companion';
@@ -1010,12 +1010,37 @@ async function doSync(manual, force = false) {
     else if (force) state.message = { text: r.snapshot ? t('Full sync done: all data replaced with the PC data from {0}.', stamp(state.bundle?.publishedUtc)) : t('Full sync: no data for this device in OneDrive yet.'), kind: r.snapshot ? 'ok' : 'bad' };
     else if (manual) state.message = { text: t('Synchronised: {0} sent, {1} receipts.', r.uploaded, r.receipts), kind: 'ok' };
   } catch (e) {
-    if (e instanceof auth.SignInRequired) state.needsSignIn = true;
+    if (e instanceof auth.SignInRequired) { state.needsSignIn = true; if (await renewQuietly()) return; }
     else if (e.name === 'WrongKeyError') state.message = { text: t('The data on the PC is a different pairing. Pair this device again.'), kind: 'bad' };
     else if (e.name === 'DriveError') state.message = { text: t('Sync failed: {0}', await driveHint(e)), kind: 'bad' };
     else if (e instanceof TypeError) state.message = { text: t('Sync failed: {0}', t('No connection to OneDrive. Check the internet connection and try again.')), kind: 'bad' };
     else state.message = { text: t('Sync failed: {0}', e.message), kind: 'bad' };
   } finally { state.syncing = false; route(); }
+}
+
+/** Nothing typed, chosen or recorded that a page change would lose (the stopwatch is stored and survives). */
+function safeToLeave() {
+  if (state.syncing && !state.needsSignIn) return false;
+  const d = cons.draft;
+  if (d.recording || d.audio || d.text || Object.values(d.counts ?? {}).some(n => n > 0)) return false;
+  return ![...document.querySelectorAll('input, textarea, select')].some(el =>
+    el.type === 'file' ? el.files?.length > 0
+      : ['hidden', 'button', 'submit', 'checkbox', 'radio', 'range'].includes(el.type) ? false
+      : el.tagName === 'SELECT' ? [...el.options].some(o => o.selected !== o.defaultSelected)
+      : el.value !== el.defaultValue);
+}
+
+/** Renews the Microsoft sign-in without asking, when nothing on screen would be lost. True = the page is leaving. */
+async function renewQuietly() {
+  if (!state.cfg || !safeToLeave()) return false;
+  return auth.trySilentRenewal(state.cfg.clientId);
+}
+
+/** Back in the app: renew the sign-in first if it is due, otherwise sync when the last one is older than 5 minutes. */
+async function resumed() {
+  if (state.syncing) return;
+  if ((state.needsSignIn || await auth.renewalDue()) && await renewQuietly()) return;
+  if (!state.needsSignIn && (!state.lastSync || Date.now() - Date.parse(state.lastSync) > 5 * 60000)) doSync(false);
 }
 
 async function start() {
@@ -1028,8 +1053,12 @@ async function start() {
   state.bundle = await store.get('bundle');
   state.lastSync = await store.get('lastSync');
   state.lastTransfer = (await store.get('lastTransfer')) ?? state.lastSync;
-  try { await auth.handleRedirect(state.cfg.clientId); } catch (e) { state.message = { text: e.message, kind: 'bad' }; }
-  state.needsSignIn = !(await store.get('auth'));
+  let signin = false;
+  try { signin = await auth.handleRedirect(state.cfg.clientId); } catch (e) { state.message = { text: e.message, kind: 'bad' }; }
+  const tok = await store.get('auth');
+  state.needsSignIn = !tok || (!tok.refresh && !(tok.access && tok.expires > Date.now()));
+  // Microsoft ends a web app's sign-in after 24 h: renew it now, at app start, before it is needed.
+  if (tok && signin !== true && (state.needsSignIn || await auth.renewalDue()) && await renewQuietly()) return;
   if (state.needsSignIn && !state.bundle) {
     document.body.classList.add('bare');
     view().innerHTML = `<div class="card center"><h2>${esc(t('Paired with {0}.', state.cfg.name))}</h2><p>${esc(t('Sign in with the same Microsoft account as on the PC.'))}</p>
@@ -1068,7 +1097,7 @@ async function boot() {
   window.addEventListener('online', () => state.cfg && doSync(false));
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') checkForUpdate();
-    if (document.visibilityState === 'visible' && state.cfg && !state.needsSignIn && (!state.lastSync || Date.now() - Date.parse(state.lastSync) > 5 * 60000)) doSync(false);
+    if (document.visibilityState === 'visible' && state.cfg) resumed();
   });
   if ('serviceWorker' in navigator) {
     const hadController = !!navigator.serviceWorker.controller;
